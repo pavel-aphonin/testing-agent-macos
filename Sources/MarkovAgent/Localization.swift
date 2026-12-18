@@ -133,11 +133,19 @@ public enum ControlTab: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    public func windowTitle(_ lang: AppLanguage) -> String {
+        switch (self, lang) {
+        case (.devices, .ru): return "Симуляторы и эмуляторы"
+        case (.devices, .en): return "Simulators & Emulators"
+        default: return title(lang)
+        }
+    }
+
     public var symbolName: String {
         switch self {
-        case .connection: return "network"
+        case .connection: return "arrow.left.arrow.right"
         case .models: return "cpu"
-        case .devices: return "iphone.gen3"
+        case .devices: return "iphone"
         case .console: return "terminal"
         }
     }

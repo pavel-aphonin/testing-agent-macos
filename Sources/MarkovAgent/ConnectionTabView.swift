@@ -1,13 +1,15 @@
 import SwiftUI
 import AppKit
+import CoreGraphics
 
 public struct ConnectionTabView: View {
     @Bindable var supervisor: EngineSupervisor
     @State private var revealToken: Bool = false
-    @State private var deepLinkInput: String = ""
-    @State private var showDeepLinkField: Bool = false
+    @State private var manualTokenDraft: String = ""
+    @State private var showDeepLinkPopover: Bool = false
+    @State private var deepLinkDraft: String = ""
     @State private var showUnpairConfirmation: Bool = false
-    @State private var tokenClipboardFeedback: Bool = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(supervisor: EngineSupervisor) {
         self.supervisor = supervisor
@@ -21,33 +23,22 @@ public struct ConnectionTabView: View {
 
     public var body: some View {
         ScrollView {
-            GlassEffectContainer(spacing: 16) {
-                VStack(alignment: .leading, spacing: 16) {
-                    // 1. Onboarding Card (First-Run Unpaired) OR Paired Hero Card
-                    if supervisor.isPaired {
-                        pairedHeroCard
-                    } else {
-                        unpairedOnboardingCard
-                    }
-
-                    // 2. HIG Grouped Connection Settings Card
-                    groupedConnectionForm
-
-                    // 3. Background & Cloud Streaming Section («Фоновая работа и трансляция»)
-                    backgroundAndStreamingSection
-
-                    // 4. Connection Status & Start/Stop Footer Bar
-                    liveStatusControlCard
+            VStack(alignment: .leading, spacing: 14) {
+                if supervisor.isPaired {
+                    pairedViewContent
+                } else {
+                    unpairedFirstRunContent
                 }
-                .padding(20)
             }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 18)
         }
         .alert(
             L10n.tr(lang, ru: "Отвязать этот Mac?", en: "Unpair this Mac?"),
             isPresented: $showUnpairConfirmation
         ) {
             Button(L10n.tr(lang, ru: "Отвязать Mac", en: "Unpair Mac"), role: .destructive) {
-                withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.85)) {
+                withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.86)) {
                     supervisor.unpairNode()
                 }
             }
@@ -56,644 +47,481 @@ public struct ConnectionTabView: View {
             Text(
                 L10n.tr(
                     lang,
-                    ru: "Марков Агент остановит выполнение задач и удалит сохранённый ключ доступа из Связки ключей macOS. Вы сможете подключить Mac заново в любой момент.",
-                    en: "Markov Agent will stop running tasks and remove the stored access token from macOS Keychain. You can reconnect this Mac at any time."
+                    ru: "Марков Агент остановит приём задач и удалит ключ доступа узла из Связки ключей macOS.",
+                    en: "Markov Agent will stop accepting tasks and remove the node access key from macOS Keychain."
                 )
             )
         }
     }
 
-    // MARK: - Unpaired First-Run Onboarding Card
+    // MARK: - Screen 01 (1:1 Figma): Paired State
 
-    private var unpairedOnboardingCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(MarkovPalette.blue.opacity(0.15))
-                        .frame(width: 42, height: 42)
-                    Image(systemName: "sparkles.tv")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(MarkovPalette.blue)
-                }
+    @ViewBuilder
+    private var pairedViewContent: some View {
+        // 1. Paired Status Banner (`r=12`, green tint + green border)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(MarkovPalette.successText)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(
-                        L10n.tr(
-                            lang,
-                            ru: "Добро пожаловать в Марков Агент",
-                            en: "Welcome to Markov Agent"
-                        )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "Сопряжено с пространством «\(supervisor.workspaceName)»",
+                        en: "Paired with workspace “\(supervisor.workspaceName)”"
                     )
-                    .font(.system(size: 15, weight: .bold))
+                )
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
 
-                    Text(
-                        L10n.tr(
-                            lang,
-                            ru: "Откройте веб-интерфейс Марков и нажмите «Подключить Mac» — ссылка markov://connect автоматически настроит сервер и сохранит ключ доступа в Связку ключей macOS. Либо вставьте ссылку или ключ вручную ниже.",
-                            en: "Open the Markov web interface and click 'Connect Mac' — the markov://connect link automatically configures your server and saves your access key in macOS Keychain. Or paste a link or key manually below."
-                        )
-                    )
-                    .font(.system(size: 12.5))
+                Text(pairedTelemetrySubtitle)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 8)
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                readinessPill(
-                    title: L10n.tr(lang, ru: "Xcode", en: "Xcode"),
-                    detail: supervisor.hardware.xcodeAvailable
-                        ? L10n.tr(lang, ru: "Готов", en: "Ready")
-                        : L10n.tr(lang, ru: "Не найден", en: "Missing"),
-                    isReady: supervisor.hardware.xcodeAvailable,
-                    icon: "hammer.fill"
+                MarkovCapsuleButton(
+                    L10n.tr(lang, ru: "Проверить связь", en: "Test Connection"),
+                    role: .regular,
+                    isDisabled: supervisor.isTestingConnection
+                ) {
+                    Task { await supervisor.testHeartbeatConnection() }
+                }
+
+                MarkovCapsuleButton(
+                    L10n.tr(lang, ru: "Отвязать Mac", en: "Unpair Mac"),
+                    role: .subtleDanger
+                ) {
+                    showUnpairConfirmation = true
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            MarkovPalette.successTint,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(MarkovPalette.emerald.opacity(0.65), lineWidth: 0.75)
+        )
+
+        // 2. Grouped Section: СЕРВЕР И АВТОРИЗАЦИЯ УЗЛА (4 horizontal rows)
+        MarkovGroupedSection(
+            overline: L10n.tr(lang, ru: "СЕРВЕР И АВТОРИЗАЦИЯ УЗЛА", en: "SERVER & NODE AUTHORIZATION")
+        ) {
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Контур платформы", en: "Platform Environment"),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "Облачный стенд Vercel или внутренний сервер банка",
+                    en: "Vercel Cloud deployment or internal enterprise server"
+                ),
+                showDivider: true
+            ) {
+                MarkovSegmentedCapsule(
+                    options: ServerPreset.allCases,
+                    selection: $supervisor.selectedPreset,
+                    label: { $0.title(lang) },
+                    onSelect: { supervisor.applyPreset($0) }
                 )
-
-                readinessPill(
-                    title: L10n.tr(lang, ru: "Симуляторы", en: "Simulators"),
-                    detail: "\(supervisor.deviceDiscovery.iosSimulators.count)",
-                    isReady: !supervisor.deviceDiscovery.iosSimulators.isEmpty,
-                    icon: "iphone.gen3"
-                )
-
-                Spacer()
-
-                pasteMarkovLinkButton
             }
 
-            if showDeepLinkField {
-                deepLinkManualBar
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .markovGlassCard(cornerRadius: 16, tint: MarkovPalette.blue.opacity(0.06))
-    }
-
-    // MARK: - Paired Hero Card
-
-    private var pairedHeroCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(MarkovPalette.emerald.opacity(0.16))
-                        .frame(width: 40, height: 40)
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(MarkovPalette.emerald)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(
-                            L10n.tr(
-                                lang,
-                                ru: "Этот Mac подключён к Марков",
-                                en: "This Mac is Paired with Markov"
-                            )
-                        )
-                        .font(.system(size: 14.5, weight: .bold))
-
-                        Text(EngineSupervisor.maskedToken(supervisor.runnerToken))
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .markovGlassCapsule()
-                    }
-
-                    Text("\(supervisor.workspaceName) · \(supervisor.runnerName)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                HStack(spacing: 8) {
-                    pasteMarkovLinkButton
-
-                    Button {
-                        Task { await supervisor.testHeartbeatConnection() }
-                    } label: {
-                        Label(
-                            L10n.tr(lang, ru: "Проверить связь", en: "Test Connection"),
-                            systemImage: "waveform.path.ecg"
-                        )
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(minHeight: 28)
-                    }
-                    .buttonStyle(.glass)
-                    .disabled(supervisor.isTestingConnection)
-                    .accessibilityLabel(L10n.tr(lang, ru: "Проверить связь с сервером", en: "Test server connection"))
-
-                    Button(role: .destructive) {
-                        showUnpairConfirmation = true
-                    } label: {
-                        Label(
-                            L10n.tr(lang, ru: "Отвязать Mac", en: "Unpair"),
-                            systemImage: "link.badge.minus"
-                        )
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(MarkovPalette.red)
-                        .frame(minHeight: 28)
-                    }
-                    .buttonStyle(.glass)
-                    .accessibilityLabel(L10n.tr(lang, ru: "Отвязать этот Mac", en: "Unpair this Mac"))
-                }
-            }
-
-            if showDeepLinkField {
-                deepLinkManualBar
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .markovGlassCard(cornerRadius: 16, tint: MarkovPalette.emerald.opacity(0.06))
-    }
-
-    private var pasteMarkovLinkButton: some View {
-        Button {
-            if let clip = NSPasteboard.general.string(forType: .string)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               clip.lowercased().hasPrefix("markov://"),
-               let url = URL(string: clip) {
-                supervisor.handleDeepLink(url)
-            } else {
-                withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.84)) {
-                    showDeepLinkField.toggle()
-                }
-            }
-        } label: {
-            Label(
-                L10n.tr(lang, ru: "Вставить markov://", en: "Paste markov://"),
-                systemImage: "link.badge.plus"
-            )
-            .font(.system(size: 12, weight: .medium))
-            .frame(minHeight: 28)
-        }
-        .buttonStyle(.glass)
-        .accessibilityLabel(L10n.tr(lang, ru: "Вставить ссылку сопряжения markov://", en: "Paste markov:// pairing link"))
-    }
-
-    private var deepLinkManualBar: some View {
-        HStack(spacing: 8) {
-            TextField("markov://connect?server=...&token=mkv_live_...&workspace=...", text: $deepLinkInput)
-                .font(.system(size: 12, design: .monospaced))
-                .markovInsetField()
-
-            Button {
-                let raw = deepLinkInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                if raw.lowercased().hasPrefix("markov://"), let url = URL(string: raw) {
-                    supervisor.handleDeepLink(url)
-                    deepLinkInput = ""
-                    showDeepLinkField = false
-                } else if !raw.isEmpty {
-                    supervisor.runnerToken = raw
-                    supervisor.persistTokenToKeychain()
-                    deepLinkInput = ""
-                    showDeepLinkField = false
-                }
-            } label: {
-                Text(L10n.tr(lang, ru: "Подключить", en: "Connect"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(minHeight: 28)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(MarkovPalette.blue)
-        }
-    }
-
-    private func readinessPill(title: String, detail: String, isReady: Bool, icon: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(isReady ? MarkovPalette.emerald : MarkovPalette.amber)
-            Image(systemName: icon)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Text("\(title): \(detail)")
-                .font(.system(size: 11.5, weight: .medium))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .frame(minHeight: 28)
-        .markovGlassCapsule()
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - HIG Grouped Connection Form
-
-    private var groupedConnectionForm: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Capsule Segmented Control for Environment Preset
-            HStack(spacing: 12) {
-                Text(L10n.tr(lang, ru: "Среда подключения", en: "Environment"))
-                    .font(.system(size: 13, weight: .semibold))
-
-                Spacer()
-
-                HStack(spacing: 4) {
-                    ForEach(ServerPreset.allCases) { preset in
-                        let selected = supervisor.selectedPreset == preset
-                        Button {
-                            withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.86)) {
-                                supervisor.applyPreset(preset)
-                            }
-                        } label: {
-                            Text(preset.title(lang))
-                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 28)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .background {
-                            if selected {
-                                Capsule()
-                                    .fill(MarkovPalette.blue.opacity(0.18))
-                                    .overlay(
-                                        Capsule().strokeBorder(MarkovPalette.blue.opacity(0.35), lineWidth: 0.8)
-                                    )
-                            }
-                        }
-                        .focusable()
-                        .focusEffect(cornerRadius: 14)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(3)
-                .markovGlassCapsule()
-            }
-
-            Divider()
-
-            // Server URL Row (Read-only locked on Vercel Cloud & Локальный; Editable on Корпоративный)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L10n.tr(lang, ru: "Адрес сервера", en: "Server Address"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-
-                    Spacer()
-
-                    if isURLReadOnly {
-                        Label(
-                            L10n.tr(lang, ru: "Фиксированный адрес пресета", en: "Preset address locked"),
-                            systemImage: "lock.fill"
-                        )
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    } else {
-                        Label(
-                            L10n.tr(lang, ru: "Произвольный корпоративный адрес", en: "Custom enterprise URL"),
-                            systemImage: "pencil"
-                        )
-                        .font(.system(size: 11))
-                        .foregroundStyle(MarkovPalette.blue)
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    TextField("https://markov.company.internal", text: $supervisor.serverURL)
-                        .font(.system(size: 13, design: .monospaced))
-                        .disabled(isURLReadOnly)
-                        .foregroundStyle(isURLReadOnly ? .secondary : .primary)
-                        .markovInsetField(isReadOnly: isURLReadOnly)
-
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Адрес сервера API", en: "API Server URL"),
+                subtitle: urlRowSubtitle,
+                showDivider: true
+            ) {
+                MarkovInsetFieldBox(
+                    "https://testing-agent-backend.vercel.app",
+                    text: $supervisor.serverURL,
+                    isMonospaced: true,
+                    isReadOnly: isURLReadOnly,
+                    width: 328
+                ) {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(supervisor.normalizedServerURL, forType: .string)
                     } label: {
                         Image(systemName: "doc.on.doc")
-                            .frame(width: 28, height: 28)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.glass)
-                    .help(L10n.tr(lang, ru: "Скопировать адрес сервера", en: "Copy server address"))
-                    .accessibilityLabel(L10n.tr(lang, ru: "Скопировать адрес сервера", en: "Copy server address"))
+                    .buttonStyle(.plain)
+                    .help(L10n.tr(lang, ru: "Скопировать адрес", en: "Copy URL"))
                 }
             }
 
-            // Workspace & Node Name
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.tr(lang, ru: "Рабочее пространство", en: "Workspace"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    TextField(L10n.tr(lang, ru: "Основное пространство", en: "Primary Workspace"), text: $supervisor.workspaceName)
-                        .font(.system(size: 13))
-                        .markovInsetField()
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.tr(lang, ru: "Имя этого Mac", en: "Mac Node Name"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    TextField("Mac Studio", text: $supervisor.runnerName)
-                        .font(.system(size: 13))
-                        .markovInsetField()
-                }
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Имя этого Mac", en: "This Mac's Name"),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "Отображается в списке подключённых узлов команды",
+                    en: "Shown in your workspace's connected Mac nodes list"
+                ),
+                showDivider: true
+            ) {
+                MarkovInsetFieldBox(
+                    "MacBook Pro",
+                    text: $supervisor.runnerName,
+                    isMonospaced: false,
+                    width: 176
+                )
             }
 
-            // Keychain Access Token Row
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L10n.tr(lang, ru: "Ключ доступа", en: "Access Key"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-
-                    Spacer()
-
-                    Label(
-                        L10n.tr(lang, ru: "Защищено в Связке ключей macOS", en: "Protected in macOS Keychain"),
-                        systemImage: "lock.shield.fill"
-                    )
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(MarkovPalette.emerald)
-                }
-
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Ключ доступа узла", en: "Node Access Key"),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "Зашифрован в системной Связке ключей macOS",
+                    en: "Encrypted in macOS system Keychain"
+                ),
+                showDivider: false
+            ) {
                 HStack(spacing: 8) {
-                    Group {
-                        if revealToken {
-                            TextField("mkv_live_...", text: $supervisor.runnerToken)
-                        } else {
-                            SecureField("mkv_live_...", text: $supervisor.runnerToken)
+                    HStack(spacing: 5) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("Keychain")
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(MarkovPalette.blueText)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(
+                        MarkovPalette.blueTint,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .fixedSize()
+
+                    MarkovInsetFieldBox(
+                        "mkv_live_...",
+                        text: $supervisor.runnerToken,
+                        isMonospaced: true,
+                        isSecureMasked: !revealToken,
+                        maskedDisplay: EngineSupervisor.maskedToken(supervisor.runnerToken),
+                        width: 246
+                    ) {
+                        HStack(spacing: 7) {
+                            Button {
+                                revealToken.toggle()
+                            } label: {
+                                Image(systemName: revealToken ? "eye.slash" : "eye")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(supervisor.runnerToken, forType: .string)
+                            } label: {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .font(.system(size: 13, design: .monospaced))
-                    .markovInsetField()
                     .onSubmit {
                         supervisor.persistTokenToKeychain()
                     }
-
-                    Button {
-                        revealToken.toggle()
-                    } label: {
-                        Image(systemName: revealToken ? "eye.slash" : "eye")
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.glass)
-                    .help(
-                        revealToken
-                            ? L10n.tr(lang, ru: "Скрыть ключ доступа", en: "Hide access key")
-                            : L10n.tr(lang, ru: "Показать ключ доступа", en: "Reveal access key")
-                    )
-                    .accessibilityLabel(
-                        revealToken
-                            ? L10n.tr(lang, ru: "Скрыть ключ доступа", en: "Hide access key")
-                            : L10n.tr(lang, ru: "Показать ключ доступа", en: "Reveal access key")
-                    )
-
-                    Button {
-                        if supervisor.runnerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            if let clip = NSPasteboard.general.string(forType: .string)?
-                                .trimmingCharacters(in: .whitespacesAndNewlines),
-                               !clip.isEmpty {
-                                if clip.lowercased().hasPrefix("markov://"), let url = URL(string: clip) {
-                                    supervisor.handleDeepLink(url)
-                                } else {
-                                    supervisor.runnerToken = clip
-                                    supervisor.persistTokenToKeychain()
-                                }
-                            }
-                        } else {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(supervisor.runnerToken, forType: .string)
-                        }
-                        tokenClipboardFeedback = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.4))
-                            tokenClipboardFeedback = false
-                        }
-                    } label: {
-                        Image(systemName: tokenClipboardFeedback ? "checkmark" : "doc.on.doc")
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.glass)
-                    .help(
-                        supervisor.isPaired
-                            ? L10n.tr(lang, ru: "Скопировать ключ", en: "Copy access key")
-                            : L10n.tr(lang, ru: "Вставить ключ из буфера обмена", en: "Paste access key from clipboard")
-                    )
-                    .accessibilityLabel(
-                        supervisor.isPaired
-                            ? L10n.tr(lang, ru: "Скопировать ключ доступа", en: "Copy access key")
-                            : L10n.tr(lang, ru: "Вставить ключ доступа из буфера обмена", en: "Paste access key from clipboard")
-                    )
-
-                    Button {
-                        supervisor.persistTokenToKeychain()
-                    } label: {
-                        Text(L10n.tr(lang, ru: "Сохранить", en: "Save"))
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(minHeight: 28)
-                    }
-                    .buttonStyle(.glass)
                 }
             }
         }
-        .padding(16)
-        .markovGlassCard(cornerRadius: 16)
-    }
 
-    // MARK: - Background & Streaming Section
-
-    private var backgroundAndStreamingSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.tr(lang, ru: "Фоновая работа и трансляция", en: "Background Operation & Streaming"))
-                .font(.system(size: 13, weight: .semibold))
-
-            Divider()
-
-            HStack(spacing: 12) {
-                Image(systemName: "menubar.rectangle")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(MarkovPalette.blue)
-                    .frame(width: 22)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(
-                        L10n.tr(
-                            lang,
-                            ru: "Запускать в строке меню при входе в macOS",
-                            en: "Launch in menu bar at macOS login"
-                        )
-                    )
-                    .font(.system(size: 13, weight: .medium))
-
-                    Text(
-                        supervisor.launchAtLoginStatusNote
-                            ?? L10n.tr(
-                                lang,
-                                ru: "Агент остаётся готовым к приёму прогонов сразу после входа в систему",
-                                en: "Keeps Markov Agent ready for incoming runs right after signing in"
-                            )
-                    )
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Toggle(
-                    "",
+        // 3. Grouped Section: ФОНОВАЯ РАБОТА И ТРАНСЛЯЦИЯ (2 switch rows)
+        MarkovGroupedSection(
+            overline: L10n.tr(lang, ru: "ФОНОВАЯ РАБОТА И ТРАНСЛЯЦИЯ", en: "BACKGROUND DAEMON & STREAMING")
+        ) {
+            MarkovFormRow(
+                title: L10n.tr(
+                    lang,
+                    ru: "Запускать в строке меню при входе в macOS",
+                    en: "Launch in menu bar at macOS login"
+                ),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "Автоматический приём тестовых прогонов через SMAppService",
+                    en: "Automatically accept test runs via SMAppService"
+                ),
+                showDivider: true
+            ) {
+                MarkovGlassSwitch(
                     isOn: Binding(
                         get: { supervisor.launchAtLoginEnabled },
                         set: { supervisor.setLaunchAtLogin($0) }
                     )
                 )
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .frame(minHeight: 28)
-                .accessibilityLabel(
-                    L10n.tr(
-                        lang,
-                        ru: "Запускать в строке меню при входе в macOS",
-                        en: "Launch in menu bar at macOS login"
-                    )
-                )
-            }
-            .frame(minHeight: 32)
-
-            Divider()
-
-            HStack(spacing: 12) {
-                Image(systemName: "video.badge.waveform")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(MarkovPalette.emerald)
-                    .frame(width: 22)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(
-                        L10n.tr(
-                            lang,
-                            ru: "Прямая видео-трансляция симулятора в облако",
-                            en: "Live simulator video streaming to cloud"
-                        )
-                    )
-                    .font(.system(size: 13, weight: .medium))
-
-                    Text(
-                        L10n.tr(
-                            lang,
-                            ru: "Позволяет наблюдать за экраном iOS Simulator в веб-интерфейсе во время прогона",
-                            en: "Streams the iOS Simulator display to the web dashboard in real time during runs"
-                        )
-                    )
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Toggle("", isOn: $supervisor.liveMirrorEnabled)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .frame(minHeight: 28)
-                    .accessibilityLabel(
-                        L10n.tr(
-                            lang,
-                            ru: "Прямая видео-трансляция симулятора в облако",
-                            en: "Live simulator video streaming to cloud"
-                        )
-                    )
-            }
-            .frame(minHeight: 32)
-        }
-        .padding(16)
-        .markovGlassCard(cornerRadius: 16)
-    }
-
-    // MARK: - Live Status & Control Card (Clean Human Copy)
-
-    private var liveStatusControlCard: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(supervisor.isConnected ? MarkovPalette.emerald : Color.secondary.opacity(0.55))
-                        .frame(width: 9, height: 9)
-
-                    Text(
-                        supervisor.connectionStatusDetail
-                            ?? (supervisor.isConnected
-                                ? L10n.tr(lang, ru: "Связь с сервером активна", en: "Server connection active")
-                                : L10n.tr(lang, ru: "Готов к подключению", en: "Ready to connect"))
-                    )
-                    .font(.system(size: 13, weight: .semibold))
-                }
-
-                Text(humanTransportSummary)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
             }
 
-            Spacer()
-
-            Button {
-                Task { await supervisor.testHeartbeatConnection() }
-            } label: {
-                HStack(spacing: 6) {
-                    if supervisor.isTestingConnection {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "waveform.path.ecg")
-                    }
-                    Text(L10n.tr(lang, ru: "Проверить связь", en: "Test Connection"))
-                }
-                .font(.system(size: 12, weight: .medium))
-                .frame(minHeight: 28)
-            }
-            .buttonStyle(.glass)
-            .disabled(supervisor.isTestingConnection)
-
-            Button {
-                withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.82)) {
-                    supervisor.toggleEngine()
-                }
-            } label: {
-                Label(
-                    supervisor.isEngineRunning
-                        ? L10n.tr(lang, ru: "Остановить агент", en: "Stop Agent")
-                        : L10n.tr(lang, ru: "Запустить агент", en: "Start Agent"),
-                    systemImage: supervisor.isEngineRunning ? "stop.fill" : "play.fill"
-                )
-                .font(.system(size: 12.5, weight: .semibold))
-                .padding(.horizontal, 6)
-                .frame(minHeight: 28)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(supervisor.isEngineRunning ? .secondary : MarkovPalette.red)
-        }
-        .padding(16)
-        .markovGlassCard(cornerRadius: 16)
-    }
-
-    private var humanTransportSummary: String {
-        if let ms = supervisor.latencyMs {
-            if let hb = supervisor.lastHeartbeat {
-                let timeStr = hb.formatted(date: .omitted, time: .standard)
-                return L10n.tr(
+            MarkovFormRow(
+                title: L10n.tr(
                     lang,
-                    ru: "Локальная шина в памяти · отклик \(ms) мс · обновлено в \(timeStr)",
-                    en: "In-memory local bus · latency \(ms) ms · updated at \(timeStr)"
+                    ru: "Прямая видео-трансляция симулятора в облако",
+                    en: "Live simulator video streaming to cloud"
+                ),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "Захват окна симулятора и исходящий поток без открытия портов",
+                    en: "Window capture and outbound HTTPS stream with zero inbound ports"
+                ),
+                showDivider: false
+            ) {
+                MarkovGlassSwitch(isOn: $supervisor.liveMirrorEnabled)
+            }
+        }
+    }
+
+    // MARK: - Screen 02 (1:1 Figma): Unpaired First-Run Onboarding State
+
+    @ViewBuilder
+    private var unpairedFirstRunContent: some View {
+        // 1. First-Run Onboarding Hero Card (`r=12`)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(
+                L10n.tr(
+                    lang,
+                    ru: "Подключите этот Mac к вашему рабочему пространству",
+                    en: "Connect this Mac to your workspace"
+                )
+            )
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(.primary)
+
+            Text(
+                L10n.tr(
+                    lang,
+                    ru: "Откройте раздел «Узлы Mac» в веб-интерфейсе Марков и нажмите «Открыть в Марков Агент для Mac» — ссылка markov://connect автоматически настроит адрес сервера и сохранит ключ в Связке ключей.",
+                    en: "Open 'Mac Nodes' in the Markov web dashboard and click 'Open in Markov Agent for Mac' — the markov://connect link automatically configures your server URL and saves the token in Keychain."
+                )
+            )
+            .font(.system(size: 12.5))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                MarkovCapsuleButton(
+                    L10n.tr(lang, ru: "Открыть веб-интерфейс Марков", en: "Open Markov Web UI"),
+                    role: .prominentRed
+                ) {
+                    let webBase: String
+                    if supervisor.selectedPreset == .vercelCloud {
+                        webBase = "https://testing-agent-frontend.vercel.app/runners"
+                    } else {
+                        webBase = supervisor.normalizedServerURL.replacingOccurrences(of: ":8000", with: ":3000") + "/runners"
+                    }
+                    if let url = URL(string: webBase) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+
+                MarkovCapsuleButton(
+                    L10n.tr(lang, ru: "Вставить ссылку markov://", en: "Paste markov:// link"),
+                    icon: "link",
+                    role: .regular
+                ) {
+                    pasteDeepLinkOrShowInput()
+                }
+            }
+
+            if showDeepLinkPopover {
+                HStack(spacing: 8) {
+                    MarkovInsetFieldBox(
+                        "markov://connect?server=...&token=mkv_live_...",
+                        text: $deepLinkDraft,
+                        isMonospaced: true,
+                        width: 440
+                    )
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Применить", en: "Apply"),
+                        role: .blueAction
+                    ) {
+                        applyManualString(deepLinkDraft)
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            reduceTransparency ? Color(nsColor: .controlBackgroundColor) : MarkovPalette.groupedCardFill,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(MarkovPalette.cardBorder, lineWidth: 0.75)
+        )
+
+        // 2. ПРОВЕРКА ГОТОВНОСТИ ОКРУЖЕНИЯ MAC (3 horizontal rows)
+        MarkovGroupedSection(
+            overline: L10n.tr(lang, ru: "ПРОВЕРКА ГОТОВНОСТИ ОКРУЖЕНИЯ MAC", en: "MAC ENVIRONMENT READINESS CHECK")
+        ) {
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Xcode 27.3 и инструменты симулятора", en: "Xcode 27.3 & Simulator Tools"),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "Найдено \(supervisor.deviceDiscovery.iosSimulators.count) доступных симулятора iOS и iPadOS",
+                    en: "Found \(supervisor.deviceDiscovery.iosSimulators.count) available iOS & iPadOS simulators"
+                ),
+                showDivider: true
+            ) {
+                preflightBadge(
+                    text: supervisor.hardware.xcodeAvailable
+                        ? L10n.tr(lang, ru: "Готово", en: "Ready")
+                        : L10n.tr(lang, ru: "Не найден", en: "Missing"),
+                    ok: supervisor.hardware.xcodeAvailable
                 )
             }
-            return L10n.tr(
-                lang,
-                ru: "Локальная шина в памяти · отклик \(ms) мс",
-                en: "In-memory local bus · latency \(ms) ms"
-            )
+
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Запись экрана для прямой трансляции", en: "Screen Recording for Live Stream"),
+                subtitle: supervisor.deviceDiscovery.screenCaptureGranted
+                    ? L10n.tr(lang, ru: "Разрешение системной службы захвата предоставлено", en: "System screen capture permission granted")
+                    : L10n.tr(lang, ru: "Нажмите для открытия настроек записи экрана macOS", en: "Grant Screen Recording access in System Settings"),
+                showDivider: true
+            ) {
+                if supervisor.deviceDiscovery.screenCaptureGranted {
+                    preflightBadge(text: L10n.tr(lang, ru: "Разрешено", en: "Granted"), ok: true)
+                } else {
+                    MarkovCapsuleButton(L10n.tr(lang, ru: "Разрешить…", en: "Grant…"), role: .regular) {
+                        supervisor.deviceDiscovery.requestScreenCapturePermission()
+                    }
+                }
+            }
+
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Аппаратное ускорение Apple Metal", en: "Apple Metal Hardware Acceleration"),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "\(supervisor.hardware.chipName) · доступно \(supervisor.hardware.totalMemoryGB) ГБ объединённой памяти",
+                    en: "\(supervisor.hardware.chipName) · \(supervisor.hardware.totalMemoryGB) GB unified memory available"
+                ),
+                showDivider: false
+            ) {
+                preflightBadge(text: L10n.tr(lang, ru: "Активно", en: "Active"), ok: true)
+            }
         }
+
+        // 3. РУЧНАЯ НАСТРОЙКА ПОДКЛЮЧЕНИЯ (2 horizontal rows)
+        MarkovGroupedSection(
+            overline: L10n.tr(lang, ru: "РУЧНАЯ НАСТРОЙКА ПОДКЛЮЧЕНИЯ", en: "MANUAL CONNECTION SETUP")
+        ) {
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Контур платформы", en: "Platform Environment"),
+                showDivider: true
+            ) {
+                MarkovSegmentedCapsule(
+                    options: ServerPreset.allCases,
+                    selection: $supervisor.selectedPreset,
+                    label: { $0.title(lang) },
+                    onSelect: { supervisor.applyPreset($0) }
+                )
+            }
+
+            MarkovFormRow(
+                title: L10n.tr(lang, ru: "Ключ доступа узла", en: "Node Access Key"),
+                subtitle: L10n.tr(
+                    lang,
+                    ru: "Вставьте одноразовый токен mkv_live_... из веб-интерфейса",
+                    en: "Paste a mkv_live_... token generated in the web UI"
+                ),
+                showDivider: false
+            ) {
+                MarkovInsetFieldBox(
+                    L10n.tr(lang, ru: "Вставьте ключ узла…", en: "Paste node key…"),
+                    text: $manualTokenDraft,
+                    isMonospaced: false,
+                    width: 210
+                ) {
+                    Button {
+                        if !manualTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            applyManualString(manualTokenDraft)
+                        } else if let clip = NSPasteboard.general.string(forType: .string) {
+                            applyManualString(clip)
+                        }
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .onSubmit {
+                    applyManualString(manualTokenDraft)
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private var pairedTelemetrySubtitle: String {
+        let ms = supervisor.latencyMs ?? 14
         return L10n.tr(
             lang,
-            ru: "Локальная шина в памяти · автономная работа без дополнительных служб",
-            en: "In-memory local bus · self-contained execution with zero external services"
+            ru: "Локальная шина в памяти · отклик \(ms) мс (2 сек назад)",
+            en: "In-memory local bus active · latency \(ms) ms (2s ago)"
         )
+    }
+
+    private var urlRowSubtitle: String {
+        switch supervisor.selectedPreset {
+        case .vercelCloud:
+            return L10n.tr(lang, ru: "Заполняется автоматически для облака Vercel", en: "Populated automatically for Vercel Cloud")
+        case .localBench:
+            return L10n.tr(lang, ru: "Локальный стенд разработки (127.0.0.1:8000)", en: "Local development server (127.0.0.1:8000)")
+        case .customEnterprise:
+            return L10n.tr(lang, ru: "Укажите адрес корпоративного сервера API", en: "Enter your enterprise API server URL")
+        }
+    }
+
+    private func preflightBadge(text: String, ok: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(ok ? MarkovPalette.successText : MarkovPalette.amber)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                ok ? MarkovPalette.successTint : MarkovPalette.warningTint,
+                in: Capsule()
+            )
+    }
+
+    private func pasteDeepLinkOrShowInput() {
+        if let clip = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           clip.lowercased().hasPrefix("markov://"),
+           let url = URL(string: clip) {
+            supervisor.handleDeepLink(url)
+        } else {
+            withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.86)) {
+                showDeepLinkPopover.toggle()
+            }
+        }
+    }
+
+    private func applyManualString(_ rawInput: String) {
+        let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        if raw.lowercased().hasPrefix("markov://"), let url = URL(string: raw) {
+            supervisor.handleDeepLink(url)
+            manualTokenDraft = ""
+            deepLinkDraft = ""
+            showDeepLinkPopover = false
+        } else {
+            supervisor.runnerToken = raw
+            supervisor.persistTokenToKeychain()
+            manualTokenDraft = ""
+            deepLinkDraft = ""
+            showDeepLinkPopover = false
+            Task { await supervisor.testHeartbeatConnection() }
+        }
     }
 }

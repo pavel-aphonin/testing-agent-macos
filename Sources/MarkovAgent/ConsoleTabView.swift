@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 private enum ConsoleFilterPill: String, CaseIterable, Identifiable {
     case all
@@ -9,33 +10,13 @@ private enum ConsoleFilterPill: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    func title(_ lang: AppLanguage) -> String {
-        switch (self, lang) {
-        case (.all, .ru): return "Все"
-        case (.all, .en): return "All"
-        case (.agent, .ru): return "Агент"
-        case (.agent, .en): return "Agent"
-        case (.models, .ru): return "Модели"
-        case (.models, .en): return "Models"
-        case (.mirror, .ru): return "Трансляция"
-        case (.mirror, .en): return "Stream"
-        case (.errors, .ru): return "Ошибки"
-        case (.errors, .en): return "Errors"
-        }
-    }
-
     func matches(_ entry: ConsoleLogEntry) -> Bool {
         switch self {
-        case .all:
-            return true
-        case .agent:
-            return entry.source == .agent || entry.source == .system
-        case .models:
-            return entry.source == .llama
-        case .mirror:
-            return entry.source == .mirror
-        case .errors:
-            return entry.level == .error || entry.level == .warning
+        case .all: return true
+        case .agent: return entry.source == .agent || entry.source == .system
+        case .models: return entry.source == .llama
+        case .mirror: return entry.source == .mirror
+        case .errors: return entry.level == .error || entry.level == .warning
         }
     }
 }
@@ -44,14 +25,18 @@ public struct ConsoleTabView: View {
     @Bindable var supervisor: EngineSupervisor
     @State private var selectedPill: ConsoleFilterPill = .all
     @State private var searchQuery: String = ""
-    @State private var pauseAutoscroll: Bool = false
-    @State private var copiedFeedback: Bool = false
+    @State private var autoscrollEnabled: Bool = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(supervisor: EngineSupervisor) {
         self.supervisor = supervisor
     }
 
     private var lang: AppLanguage { supervisor.language }
+
+    private var errorCount: Int {
+        supervisor.consoleLogs.filter { $0.level == .error || $0.level == .warning }.count
+    }
 
     private var normalizedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -60,239 +45,258 @@ public struct ConsoleTabView: View {
     private var filteredEntries: [ConsoleLogEntry] {
         supervisor.consoleLogs.filter { entry in
             guard selectedPill.matches(entry) else { return false }
-            if normalizedQuery.isEmpty {
-                return true
-            }
+            if normalizedQuery.isEmpty { return true }
             return entry.message.lowercased().contains(normalizedQuery)
-                || entry.source.localizedTitle(lang).lowercased().contains(normalizedQuery)
+                || badgeTag(for: entry).lowercased().contains(normalizedQuery)
         }
     }
 
+    private func pillTitle(_ pill: ConsoleFilterPill) -> String {
+        switch (pill, lang) {
+        case (.all, .ru): return "Все"
+        case (.all, .en): return "All"
+        case (.agent, .ru): return "Агент"
+        case (.agent, .en): return "Agent"
+        case (.models, .ru): return "Модели"
+        case (.models, .en): return "Models"
+        case (.mirror, .ru): return "Трансляция"
+        case (.mirror, .en): return "Stream"
+        case (.errors, .ru): return "Ошибки (\(errorCount))"
+        case (.errors, .en): return "Errors (\(errorCount))"
+        }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss.SSS"
+        return df
+    }()
+
     public var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            VStack(alignment: .leading, spacing: 12) {
-                // Row 1: Search Field + Source/Level Filter Pills
+        VStack(alignment: .leading, spacing: 12) {
+            // 1. Search Input + Subsystem Filter Capsules (1:1 Figma Screen 06)
+            HStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.tertiary)
 
-                        TextField(
-                            L10n.tr(lang, ru: "Поиск по событиям…", en: "Search events…"),
-                            text: $searchQuery
-                        )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-
-                        if !searchQuery.isEmpty {
-                            Button {
-                                searchQuery = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(L10n.tr(lang, ru: "Очистить поиск", en: "Clear search"))
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(width: 210, height: 30)
-                    .background {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                            }
-                    }
-
-                    ForEach(ConsoleFilterPill.allCases) { pill in
-                        filterPillButton(pill)
-                    }
-
-                    Spacer()
-                }
-
-                // Row 2: Autoscroll Toggle + Diagnostics Export / Copy / Clear
-                HStack(spacing: 8) {
-                    Button {
-                        pauseAutoscroll.toggle()
-                    } label: {
-                        Label(
-                            pauseAutoscroll
-                                ? L10n.tr(lang, ru: "Автопрокрутка на паузе", en: "Autoscroll Paused")
-                                : L10n.tr(lang, ru: "Автопрокрутка", en: "Autoscroll"),
-                            systemImage: pauseAutoscroll ? "pause.circle.fill" : "arrow.down.to.line.circle"
-                        )
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(pauseAutoscroll ? MarkovPalette.amber : .primary)
-                        .frame(minHeight: 28)
-                    }
-                    .buttonStyle(.glass)
-                    .accessibilityLabel(
-                        pauseAutoscroll
-                            ? L10n.tr(lang, ru: "Возобновить автопрокрутку журнала", en: "Resume log autoscroll")
-                            : L10n.tr(lang, ru: "Приостановить автопрокрутку журнала", en: "Pause log autoscroll")
+                    TextField(
+                        L10n.tr(lang, ru: "Фильтр по шагу или модели…", en: "Filter by step or model…"),
+                        text: $searchQuery
                     )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+                .background(
+                    MarkovPalette.inputFieldFill,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(MarkovPalette.inputBorder, lineWidth: 1)
+                )
+
+                HStack(spacing: 6) {
+                    ForEach(ConsoleFilterPill.allCases) { pill in
+                        let active = (selectedPill == pill)
+                        Button {
+                            withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.86)) {
+                                selectedPill = pill
+                            }
+                        } label: {
+                            Text(pillTitle(pill))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(active ? MarkovPalette.indigo : .secondary)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(
+                                    active ? MarkovPalette.indigoTint : MarkovPalette.badgeNeutralFill,
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        active ? MarkovPalette.indigoFill : MarkovPalette.cardBorder,
+                                        lineWidth: 0.75
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+
+            // 2. Autoscroll Switch + Clear & Blue Export Diagnostics Buttons
+            HStack(alignment: .center, spacing: 12) {
+                HStack(spacing: 8) {
+                    MarkovGlassSwitch(isOn: $autoscrollEnabled)
 
                     Text(
                         L10n.tr(
                             lang,
-                            ru: "Записей: \(filteredEntries.count)",
-                            en: "Entries: \(filteredEntries.count)"
+                            ru: "Автопрокрутка потока в реальном времени",
+                            en: "Live stream autoscroll"
                         )
                     )
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
-
-                    Spacer()
-
-                    Button {
-                        supervisor.exportDiagnosticsToFile(entries: filteredEntries)
-                    } label: {
-                        Label(
-                            L10n.tr(lang, ru: "Выгрузить диагностику…", en: "Export Diagnostics…"),
-                            systemImage: "square.and.arrow.up"
-                        )
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(minHeight: 28)
-                    }
-                    .buttonStyle(.glass)
-                    .accessibilityLabel(L10n.tr(lang, ru: "Выгрузить диагностический журнал в файл", en: "Export diagnostics log to file"))
-
-                    Button {
-                        supervisor.copyLogsToClipboard(entries: filteredEntries)
-                        copiedFeedback = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.5))
-                            copiedFeedback = false
-                        }
-                    } label: {
-                        Label(
-                            copiedFeedback
-                                ? L10n.tr(lang, ru: "Скопировано", en: "Copied")
-                                : L10n.tr(lang, ru: "Копировать", en: "Copy"),
-                            systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
-                        )
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(minHeight: 28)
-                    }
-                    .buttonStyle(.glass)
-
-                    Button {
-                        supervisor.clearLogs()
-                    } label: {
-                        Label(
-                            L10n.tr(lang, ru: "Очистить", en: "Clear"),
-                            systemImage: "trash"
-                        )
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(minHeight: 28)
-                    }
-                    .buttonStyle(.glass)
                 }
 
-                // Monospaced Glass Event Stream
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            if filteredEntries.isEmpty {
-                                Text(
-                                    normalizedQuery.isEmpty && selectedPill == .all
-                                        ? L10n.tr(
-                                            lang,
-                                            ru: "Журнал событий пуст. Запустите Марков Агент для просмотра шагов прогона, статуса моделей и трансляции.",
-                                            en: "Event log is empty. Start Markov Agent to view live test steps, model status, and video stream events."
-                                        )
-                                        : L10n.tr(
-                                            lang,
-                                            ru: "По выбранному фильтру или поисковому запросу событий нет.",
-                                            en: "No events match the active filter or search query."
-                                        )
+                Spacer()
+
+                HStack(spacing: 8) {
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Очистить", en: "Clear"),
+                        role: .regular
+                    ) {
+                        supervisor.clearLogs()
+                    }
+
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Выгрузить диагностику…", en: "Export Diagnostics…"),
+                        role: .blueAction
+                    ) {
+                        supervisor.exportDiagnosticsToFile(entries: filteredEntries)
+                    }
+                }
+            }
+
+            // 3. Structured Monospace Event Stream Card (`r=12`, inner rows `r=6`)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        if filteredEntries.isEmpty {
+                            Text(
+                                L10n.tr(
+                                    lang,
+                                    ru: "По выбранному фильтру событий не найдено.",
+                                    en: "No log events match the active filter."
                                 )
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .padding(14)
-                            } else {
-                                ForEach(filteredEntries) { entry in
-                                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                        Text(entry.timestamp.formatted(date: .omitted, time: .standard))
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(.secondary)
+                            )
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(10)
+                        } else {
+                            ForEach(filteredEntries) { entry in
+                                HStack(alignment: .center, spacing: 8) {
+                                    Text(Self.timeFormatter.string(from: entry.timestamp))
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
 
-                                        Text(entry.source.localizedTitle(lang))
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(sourceColor(entry.source))
-                                            .frame(width: 76, alignment: .leading)
+                                    let style = badgeStyle(for: entry)
+                                    Text(badgeTag(for: entry))
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(style.text)
+                                        .frame(width: 58, height: 18)
+                                        .background(
+                                            style.fill,
+                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        )
 
-                                        Text(entry.message)
-                                            .font(.system(size: 11.5, design: .monospaced))
-                                            .foregroundStyle(levelColor(entry.level))
-                                            .textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .id(entry.id)
+                                    Text(entry.message)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(entry.level == .error ? MarkovPalette.dangerText : .primary)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    MarkovPalette.inputFieldFill,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .id(entry.id)
                             }
                         }
-                        .padding(14)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .markovGlassCard(cornerRadius: 16)
-                    .onChange(of: supervisor.consoleLogs.count) { _, _ in
-                        guard !pauseAutoscroll, let last = filteredEntries.last else { return }
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            proxy.scrollTo(last.id, anchor: .bottom)
-                        }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    reduceTransparency ? Color(nsColor: .controlBackgroundColor) : MarkovPalette.groupedCardFill,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(MarkovPalette.cardBorder, lineWidth: 0.75)
+                )
+                .onChange(of: supervisor.consoleLogs.count) { _, _ in
+                    guard autoscrollEnabled, let last = filteredEntries.last else { return }
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
             }
-            .padding(20)
-        }
-    }
 
-    private func filterPillButton(_ pill: ConsoleFilterPill) -> some View {
-        let active = selectedPill == pill
-        let tintColor: Color = (pill == .errors) ? MarkovPalette.red : MarkovPalette.blue
-        return Button {
-            withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.86)) {
-                selectedPill = pill
+            // 4. Console Telemetry Footer
+            HStack(spacing: 12) {
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "Кольцевой буфер: \(supervisor.consoleLogs.count) событий · \(errorCount) ошибок · все \(supervisor.modelManager.installedFilesBySpecID.count) моделей локальны",
+                        en: "Ring buffer: \(supervisor.consoleLogs.count) events · \(errorCount) errors · \(supervisor.modelManager.installedFilesBySpecID.count) local models"
+                    )
+                )
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "Целевое время шага: ≤ 1.0 сек",
+                        en: "Target step latency: ≤ 1.0 s"
+                    )
+                )
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(MarkovPalette.successText)
             }
-        } label: {
-            Text(pill.title(lang))
-                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                .foregroundStyle(active && pill == .errors ? MarkovPalette.red : .primary)
-                .padding(.horizontal, 11)
-                .frame(minHeight: 28)
-                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .markovGlassCapsule(
-            tint: active ? tintColor.opacity(0.18) : nil,
-            interactive: true
-        )
-        .focusable()
-        .focusEffect(cornerRadius: 14)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .padding(.horizontal, 24)
+        .padding(.bottom, 18)
     }
 
-    private func sourceColor(_ source: ConsoleLogEntry.Source) -> Color {
-        switch source {
-        case .system: return MarkovPalette.blue
-        case .agent: return MarkovPalette.indigo
-        case .llama: return MarkovPalette.amber
-        case .mirror: return MarkovPalette.emerald
+    private func badgeTag(for entry: ConsoleLogEntry) -> String {
+        switch (entry.source, lang) {
+        case (.system, .ru): return "ШИНА"
+        case (.system, .en): return "BUS"
+        case (.agent, .ru): return "ПЛАН"
+        case (.agent, .en): return "PLAN"
+        case (.llama, .ru): return "МОДЕЛЬ"
+        case (.llama, .en): return "METAL"
+        case (.mirror, .ru): return "ЭФИР"
+        case (.mirror, .en): return "STREAM"
         }
     }
 
-    private func levelColor(_ level: ConsoleLogEntry.Level) -> Color {
-        switch level {
-        case .info: return .primary
-        case .success: return MarkovPalette.emerald
-        case .warning: return MarkovPalette.amber
-        case .error: return MarkovPalette.red
+    private func badgeStyle(for entry: ConsoleLogEntry) -> (fill: Color, text: Color) {
+        if entry.level == .error {
+            return (MarkovPalette.red.opacity(0.18), MarkovPalette.dangerText)
+        }
+        switch entry.source {
+        case .system:
+            return (MarkovPalette.blueTint, MarkovPalette.blueText)
+        case .agent, .llama:
+            return (MarkovPalette.indigoTint, MarkovPalette.indigo)
+        case .mirror:
+            return (MarkovPalette.successTint, MarkovPalette.successText)
         }
     }
 }

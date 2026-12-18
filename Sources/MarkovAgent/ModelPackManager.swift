@@ -426,6 +426,20 @@ public final class ModelPackManager {
         }
     }
 
+    public var installedTotalBytes: Int64 {
+        let fm = FileManager.default
+        var sum: Int64 = 0
+        for (specID, path) in installedFilesBySpecID {
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let sz = attrs[.size] as? Int64 {
+                sum += sz
+            } else if let spec = Self.allModelSpecs.first(where: { $0.id == specID }) {
+                sum += spec.approximateBytes
+            }
+        }
+        return sum
+    }
+
     public func scanInstalledModels() {
         var found: [String: String] = [:]
         let allSpecs = Self.allModelSpecs

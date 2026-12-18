@@ -97,7 +97,7 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.2"
+    public static let appVersion = "0.16.3"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -423,9 +423,9 @@ public final class EngineSupervisor {
 
     public static func maskedToken(_ token: String) -> String {
         guard token.count > 10 else { return "••••••••" }
-        let prefix = token.prefix(8)
+        let prefix = token.hasPrefix("mkv_live_") ? "mkv_live_" : String(token.prefix(8))
         let suffix = token.suffix(4)
-        return "\(prefix)…\(suffix)"
+        return "\(prefix)••••••••••\(suffix)"
     }
 
     // MARK: - Heartbeat & Latency Check
