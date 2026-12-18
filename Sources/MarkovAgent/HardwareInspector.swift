@@ -23,6 +23,7 @@ public struct HardwareSnapshot: Sendable {
     public let cpuCores: Int
     public let totalMemoryGB: Int
     public let usedMemoryGB: Double
+    public let freeDiskSpaceGB: Double
     public let memoryPressure: MemoryPressureLevel
     public let xcodeAvailable: Bool
     public let llamaServerPath: String?
@@ -54,6 +55,16 @@ public enum HardwareInspector {
             }
         }
         return "Apple Silicon"
+    }
+
+    public static func readFreeDiskSpaceGB() -> Double {
+        let home = NSHomeDirectory()
+        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: home),
+           let freeNumber = attrs[.systemFreeSize] as? NSNumber {
+            let freeBytes = freeNumber.doubleValue
+            return (freeBytes / 1_000_000_000.0 * 10.0).rounded() / 10.0
+        }
+        return 0.0
     }
 
     public static func readMemoryStats() -> (totalGB: Int, usedGB: Double, pressure: MemoryPressureLevel) {
@@ -160,6 +171,7 @@ public enum HardwareInspector {
         let chip = readChipBrand()
         let cores = ProcessInfo.processInfo.activeProcessorCount
         let mem = readMemoryStats()
+        let freeDisk = readFreeDiskSpaceGB()
         let xcodeExists = FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun")
             && (FileManager.default.fileExists(atPath: "/Applications/Xcode.app")
                 || FileManager.default.fileExists(atPath: "/Library/Developer/CommandLineTools"))
@@ -175,6 +187,7 @@ public enum HardwareInspector {
             cpuCores: cores,
             totalMemoryGB: mem.totalGB,
             usedMemoryGB: mem.usedGB,
+            freeDiskSpaceGB: freeDisk,
             memoryPressure: mem.pressure,
             xcodeAvailable: xcodeExists,
             llamaServerPath: llamaPath,

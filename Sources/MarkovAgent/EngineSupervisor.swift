@@ -1,5 +1,7 @@
 import Foundation
 import AppKit
+import ServiceManagement
+import UniformTypeIdentifiers
 
 public enum ServerPreset: String, CaseIterable, Identifiable, Sendable {
     case vercelCloud = "vercel"
@@ -20,10 +22,10 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Sendable {
         switch (self, lang) {
         case (.vercelCloud, .ru): return "Vercel Cloud"
         case (.vercelCloud, .en): return "Vercel Cloud"
-        case (.localBench, .ru): return "Локальный стенд"
-        case (.localBench, .en): return "Local Stand"
-        case (.customEnterprise, .ru): return "Enterprise URL"
-        case (.customEnterprise, .en): return "Enterprise URL"
+        case (.localBench, .ru): return "Локальный"
+        case (.localBench, .en): return "Local"
+        case (.customEnterprise, .ru): return "Корпоративный"
+        case (.customEnterprise, .en): return "Enterprise"
         }
     }
 
@@ -31,7 +33,7 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .vercelCloud: return "testing-agent-backend.vercel.app"
         case .localBench: return "127.0.0.1:8000"
-        case .customEnterprise: return "On-Prem / Private Cloud"
+        case .customEnterprise: return "Private Cloud / On-Prem"
         }
     }
 }
@@ -51,7 +53,7 @@ public enum EngineLifecycleState: String, Sendable {
         case (.online, .ru): return "В сети"
         case (.online, .en): return "Online"
         case (.busyOnRun, .ru): return "Выполняется прогон"
-        case (.busyOnRun, .en): return "Busy on Run"
+        case (.busyOnRun, .en): return "Running Test"
         }
     }
 }
@@ -62,6 +64,19 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
         case agent = "AGENT"
         case llama = "LLM"
         case mirror = "MIRROR"
+
+        public func localizedTitle(_ lang: AppLanguage) -> String {
+            switch (self, lang) {
+            case (.system, .ru): return "Система"
+            case (.system, .en): return "System"
+            case (.agent, .ru): return "Агент"
+            case (.agent, .en): return "Agent"
+            case (.llama, .ru): return "Модели"
+            case (.llama, .en): return "Models"
+            case (.mirror, .ru): return "Трансляция"
+            case (.mirror, .en): return "Stream"
+            }
+        }
     }
 
     public enum Level: String, Sendable {
@@ -82,20 +97,30 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
+    public static let appVersion = "0.16.2"
+
     private static let serverURLKey = "markov.serverURL"
+    private static let presetKey = "markov.serverPreset"
     private static let workspaceKey = "markov.workspaceName"
     private static let runnerNameKey = "markov.runnerName"
     private static let profileKey = "markov.selectedProfile"
     private static let languageKey = "markov.language"
+    private static let launchAtLoginKey = "markov.launchAtLogin"
+    private static let liveMirrorKey = "markov.liveMirrorEnabled"
 
     public var language: AppLanguage {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: Self.languageKey) }
     }
 
     public var selectedTab: ControlTab = .connection
+    public var showSettingsSheet: Bool = false
 
     public var serverURL: String {
         didSet { UserDefaults.standard.set(serverURL, forKey: Self.serverURLKey) }
+    }
+
+    public var selectedPreset: ServerPreset {
+        didSet { UserDefaults.standard.set(selectedPreset.rawValue, forKey: Self.presetKey) }
     }
 
     public var workspaceName: String {
@@ -110,6 +135,18 @@ public final class EngineSupervisor {
 
     public var selectedProfile: AgentProfile {
         didSet { UserDefaults.standard.set(selectedProfile.rawValue, forKey: Self.profileKey) }
+    }
+
+    public var launchAtLoginEnabled: Bool
+    public var launchAtLoginStatusNote: String?
+
+    public var liveMirrorEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(liveMirrorEnabled, forKey: Self.liveMirrorKey)
+            if !liveMirrorEnabled && simMirrorManagedActive {
+                stopSimMirror()
+            }
+        }
     }
 
     public var hardware: HardwareSnapshot
@@ -128,6 +165,7 @@ public final class EngineSupervisor {
     // Active run telemetry
     public var activeRunId: String?
     public var currentStep: Int = 0
+    public var totalEstimatedSteps: Int = 25
     public var screensFound: Int = 0
     public var activeSimulator: String?
     public var activeRunGoal: String?
@@ -156,24 +194,44 @@ public final class EngineSupervisor {
         let savedLang = UserDefaults.standard.string(forKey: Self.languageKey)
         self.language = AppLanguage(rawValue: savedLang ?? "RU") ?? .ru
 
-        self.serverURL = UserDefaults.standard.string(forKey: Self.serverURLKey)
+        let initialURL = UserDefaults.standard.string(forKey: Self.serverURLKey)
             ?? "http://127.0.0.1:8000"
+        self.serverURL = initialURL
+
+        if let savedPresetRaw = UserDefaults.standard.string(forKey: Self.presetKey),
+           let savedPreset = ServerPreset(rawValue: savedPresetRaw) {
+            self.selectedPreset = savedPreset
+        } else if initialURL.contains("testing-agent-backend.vercel.app") {
+            self.selectedPreset = .vercelCloud
+        } else if initialURL.contains("127.0.0.1:8000") || initialURL.contains("localhost:8000") {
+            self.selectedPreset = .localBench
+        } else {
+            self.selectedPreset = .customEnterprise
+        }
+
         self.workspaceName = UserDefaults.standard.string(forKey: Self.workspaceKey)
             ?? "Основное пространство"
         self.runnerName = UserDefaults.standard.string(forKey: Self.runnerNameKey)
-            ?? Host.current().localizedName ?? "Mac Studio Runner"
+            ?? Host.current().localizedName ?? "Mac Studio"
 
         if let savedProfileRaw = UserDefaults.standard.string(forKey: Self.profileKey),
            let savedProfile = AgentProfile(rawValue: savedProfileRaw) {
             self.selectedProfile = savedProfile
         } else {
-            // Default cleanly: recommend Full AI on >=36 GB if models exist, else Core Only for instant zero-download experience
-            let rec = hw.recommendedProfile
-            if rec == .coreOnly {
-                self.selectedProfile = .coreOnly
-            } else {
-                self.selectedProfile = rec
-            }
+            self.selectedProfile = hw.recommendedProfile
+        }
+
+        let smEnabled = (SMAppService.mainApp.status == .enabled)
+        if UserDefaults.standard.object(forKey: Self.launchAtLoginKey) != nil {
+            self.launchAtLoginEnabled = smEnabled || UserDefaults.standard.bool(forKey: Self.launchAtLoginKey)
+        } else {
+            self.launchAtLoginEnabled = smEnabled
+        }
+
+        if UserDefaults.standard.object(forKey: Self.liveMirrorKey) != nil {
+            self.liveMirrorEnabled = UserDefaults.standard.bool(forKey: Self.liveMirrorKey)
+        } else {
+            self.liveMirrorEnabled = true
         }
 
         self.runnerToken = KeychainStore.loadRunnerToken() ?? ""
@@ -185,7 +243,7 @@ public final class EngineSupervisor {
         appendLog(
             source: .system,
             level: .info,
-            message: "Марков Агент v0.16.1 инициализирован (\(hw.chipName), \(hw.totalMemoryGB) ГБ ОЗУ, \(hw.osVersionString))"
+            message: "Марков Агент v\(Self.appVersion) готов к работе (\(hw.chipName), \(hw.totalMemoryGB) ГБ ОЗУ, свободно \(String(format: "%.0f", hw.freeDiskSpaceGB)) ГБ SSD)"
         )
 
         startPeriodicHardwareMonitor()
@@ -194,15 +252,12 @@ public final class EngineSupervisor {
         }
     }
 
+    public var isPaired: Bool {
+        !runnerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public var activePreset: ServerPreset {
-        let normalized = normalizedServerURL
-        if normalized == "https://testing-agent-backend.vercel.app" {
-            return .vercelCloud
-        } else if normalized == "http://127.0.0.1:8000" || normalized == "http://localhost:8000" {
-            return .localBench
-        } else {
-            return .customEnterprise
-        }
+        selectedPreset
     }
 
     public var normalizedServerURL: String {
@@ -221,16 +276,94 @@ public final class EngineSupervisor {
     }
 
     public func applyPreset(_ preset: ServerPreset) {
+        selectedPreset = preset
         if let url = preset.defaultURL {
             serverURL = url
+        }
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        launchAtLoginEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.launchAtLoginKey)
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+                launchAtLoginStatusNote = nil
+                appendLog(
+                    source: .system,
+                    level: .success,
+                    message: L10n.tr(
+                        language,
+                        ru: "Автозапуск в строке меню при входе в macOS включён",
+                        en: "Launch at login in macOS menu bar enabled"
+                    )
+                )
+            } else {
+                try SMAppService.mainApp.unregister()
+                launchAtLoginStatusNote = nil
+                appendLog(
+                    source: .system,
+                    level: .info,
+                    message: L10n.tr(
+                        language,
+                        ru: "Автозапуск при входе в macOS отключён",
+                        en: "Launch at login disabled"
+                    )
+                )
+            }
+        } catch {
+            // Ad-hoc signed or unpacked builds may receive Operation not permitted from launchd; keep preference stored gracefully.
+            launchAtLoginStatusNote = L10n.tr(
+                language,
+                ru: "Настройка сохранена (системная регистрация станет активна после переноса в /Applications)",
+                en: "Preference saved (system login item activates once moved to /Applications)"
+            )
+            appendLog(
+                source: .system,
+                level: .info,
+                message: "Настройка автозапуска сохранена (\(error.localizedDescription))"
+            )
         }
     }
 
     public func persistTokenToKeychain() {
         let ok = KeychainStore.saveRunnerToken(runnerToken)
         if ok {
-            appendLog(source: .system, level: .success, message: "Токен раннера сохранён в Связке ключей macOS (Keychain)")
+            appendLog(
+                source: .system,
+                level: .success,
+                message: L10n.tr(
+                    language,
+                    ru: "Ключ доступа сохранён в Связке ключей macOS",
+                    en: "Access token saved to macOS Keychain"
+                )
+            )
         }
+    }
+
+    public func unpairNode() {
+        if isEngineRunning {
+            stopEngine()
+        }
+        runnerToken = ""
+        KeychainStore.deleteRunnerToken()
+        isConnected = false
+        lastHeartbeat = nil
+        latencyMs = nil
+        connectionStatusDetail = L10n.tr(
+            language,
+            ru: "Этот Mac отвязан от рабочего пространства",
+            en: "This Mac has been unpaired from the workspace"
+        )
+        appendLog(
+            source: .system,
+            level: .info,
+            message: L10n.tr(
+                language,
+                ru: "Этот Mac отвязан, ключ доступа удалён из Связки ключей macOS",
+                en: "Mac unpaired and access token removed from macOS Keychain"
+            )
+        )
     }
 
     // MARK: - Deep Link Pairing (`markov://connect?server=...&token=...&name=...&workspace=...`)
@@ -251,10 +384,17 @@ public final class EngineSupervisor {
             return nil
         }
 
-        appendLog(source: .system, level: .info, message: "Получена deep-link ссылка сопряжения: \(url.scheme ?? "markov")://\(host)")
+        appendLog(source: .system, level: .info, message: "Принята ссылка быстрого подключения: markov://\(host)")
 
         if let srv = param(["server", "backend", "url", "api"]) {
             self.serverURL = srv
+            if srv.contains("testing-agent-backend.vercel.app") {
+                self.selectedPreset = .vercelCloud
+            } else if srv.contains("127.0.0.1:8000") || srv.contains("localhost:8000") {
+                self.selectedPreset = .localBench
+            } else {
+                self.selectedPreset = .customEnterprise
+            }
         }
         if let name = param(["name", "runner", "runner_name"]) {
             self.runnerName = name
@@ -268,7 +408,7 @@ public final class EngineSupervisor {
         if let tok = param(["token", "key", "worker_token"]) {
             self.runnerToken = tok
             KeychainStore.saveRunnerToken(tok)
-            appendLog(source: .system, level: .success, message: "Токен \(Self.maskedToken(tok)) сохранён в macOS Keychain")
+            appendLog(source: .system, level: .success, message: "Ключ \(Self.maskedToken(tok)) сохранён в Связке ключей macOS")
         }
 
         self.selectedTab = .connection
@@ -294,7 +434,7 @@ public final class EngineSupervisor {
     public func testHeartbeatConnection() async -> Bool {
         let base = normalizedServerURL
         guard !base.isEmpty else {
-            connectionStatusDetail = L10n.tr(language, ru: "Укажите URL сервера", en: "Enter Server URL")
+            connectionStatusDetail = L10n.tr(language, ru: "Укажите адрес сервера", en: "Enter Server URL")
             return false
         }
 
@@ -305,8 +445,6 @@ public final class EngineSupervisor {
         isTestingConnection = true
         defer { isTestingConnection = false }
 
-        // Primary endpoint required by cloud/runner pairing: POST /api/internal/runs/heartbeat
-        // Fallback for existing local backend: POST /api/internal/worker/heartbeat
         let candidatePaths = [
             "/api/internal/runs/heartbeat",
             "/api/internal/worker/heartbeat"
@@ -328,15 +466,17 @@ public final class EngineSupervisor {
             "chip_name": hardware.chipName,
             "chip": hardware.chipName,
             "ram_gb": hardware.totalMemoryGB,
+            "free_disk_gb": hardware.freeDiskSpaceGB,
             "capabilities": [
                 "supported_modes": supportedModes,
                 "xcode": hardware.xcodeAvailable,
                 "llama_server": hardware.llamaServerPath != nil,
+                "live_mirror_enabled": liveMirrorEnabled,
                 "simulators_count": deviceDiscovery.iosSimulators.count,
                 "android_avds_count": deviceDiscovery.androidAVDs.count,
                 "bus_mode": "memory"
             ],
-            "agent_version": "0.16.1"
+            "agent_version": Self.appVersion
         ]
         let bodyData = try? JSONSerialization.data(withJSONObject: payload)
 
@@ -346,7 +486,7 @@ public final class EngineSupervisor {
             req.httpMethod = "POST"
             req.timeoutInterval = 6.0
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue("MarkovAgent/0.16.1", forHTTPHeaderField: "User-Agent")
+            req.setValue("MarkovAgent/\(Self.appVersion)", forHTTPHeaderField: "User-Agent")
             let tok = runnerToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !tok.isEmpty {
                 req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
@@ -372,29 +512,32 @@ public final class EngineSupervisor {
                         }
                         self.connectionStatusDetail = L10n.tr(
                             language,
-                            ru: "Подключено (\(ms) мс)",
-                            en: "Connected (\(ms) ms)"
+                            ru: "Связь установлена · отклик \(ms) мс",
+                            en: "Connected · latency \(ms) ms"
                         )
                         return true
                     } else if http.statusCode == 404 && path == "/api/internal/runs/heartbeat" {
-                        // Try worker heartbeat fallback
                         continue
                     } else if http.statusCode == 401 || http.statusCode == 403 {
                         self.latencyMs = ms
                         self.isConnected = false
                         self.connectionStatusDetail = L10n.tr(
                             language,
-                            ru: "Ошибка авторизации токена (HTTP \(http.statusCode))",
-                            en: "Token unauthorized (HTTP \(http.statusCode))"
+                            ru: "Ключ доступа не принят сервером (код \(http.statusCode))",
+                            en: "Access token rejected by server (HTTP \(http.statusCode))"
                         )
-                        appendLog(source: .system, level: .warning, message: "Сервер отклонил токен (HTTP \(http.statusCode)) на \(path)")
+                        appendLog(source: .system, level: .warning, message: "Сервер отклонил ключ доступа (HTTP \(http.statusCode))")
                         return false
                     }
                 }
             } catch {
                 if path == candidatePaths.last {
                     self.isConnected = false
-                    self.connectionStatusDetail = error.localizedDescription
+                    self.connectionStatusDetail = L10n.tr(
+                        language,
+                        ru: "Сервер недоступен — проверьте адрес или сеть",
+                        en: "Server unreachable — check address or network"
+                    )
                 }
             }
         }
@@ -413,12 +556,9 @@ public final class EngineSupervisor {
             explorerCandidates.append(customExplorer)
         }
         if let customPyPath = env["MARKOV_PYTHON_PATH"], !customPyPath.isEmpty {
-            // MARKOV_PYTHON_PATH can point either to a python binary or to PYTHONPATH dir
             var isDir: ObjCBool = false
-            if fm.fileExists(atPath: customPyPath, isDirectory: &isDir) {
-                if isDir.boolValue {
-                    explorerCandidates.append(customPyPath)
-                }
+            if fm.fileExists(atPath: customPyPath, isDirectory: &isDir), isDir.boolValue {
+                explorerCandidates.append(customPyPath)
             }
         }
         explorerCandidates.append("/Users/pavelafonin/Projects/AI/testing-agent-explorer-integration")
@@ -460,6 +600,32 @@ public final class EngineSupervisor {
         }
     }
 
+    public func stopActiveRun() {
+        guard activeRunId != nil else { return }
+        let stoppedId = activeRunId ?? ""
+        terminateProcess(&agentProcess, name: "Agent Worker")
+        terminateProcess(&simMirrorProcess, name: "SimMirror")
+        simMirrorManagedActive = false
+        activeRunId = nil
+        activeRunGoal = nil
+        currentStep = 0
+        lifecycleState = isEngineRunning ? .online : .offline
+
+        appendLog(
+            source: .agent,
+            level: .warning,
+            message: L10n.tr(
+                language,
+                ru: "Прогон #\(stoppedId.prefix(8)) остановлен пользователем",
+                en: "Run #\(stoppedId.prefix(8)) stopped by user"
+            )
+        )
+
+        if isEngineRunning {
+            spawnMacAgentWorker()
+        }
+    }
+
     public func startEngine() async {
         guard !isEngineRunning else { return }
         isEngineRunning = true
@@ -475,34 +641,29 @@ public final class EngineSupervisor {
         appendLog(
             source: .system,
             level: .info,
-            message: "Запуск движка Марков Агент в профиле «\(selectedProfile.title(.ru))» → \(normalizedServerURL)"
+            message: "Запуск Марков Агент в режиме «\(selectedProfile.title(.ru))» → \(normalizedServerURL)"
         )
 
-        // 1. Optional Local LLM (`llama-server` on Metal GPU) ONLY for compact_ai / full_ai
         if selectedProfile.requiresLLM {
             await ensureLlamaServerIfNeeded()
         } else {
             appendLog(
                 source: .system,
                 level: .info,
-                message: "Профиль «Только ядро»: 0 ГБ нейросетей, запуск алгоритмического PUCT + Go-Explore (< 300 МБ ОЗУ)"
+                message: "Режим «Только ядро»: локальная шина в памяти без загрузки нейросетей (< 300 МБ ОЗУ)"
             )
         }
 
-        // 2. Test initial heartbeat
         let hbOK = await testHeartbeatConnection()
         if hbOK {
             lifecycleState = .online
         }
 
-        // 3. Spawn Python `explorer.mac_agent` supervisor
         spawnMacAgentWorker()
-
-        // 4. Start periodic heartbeat loop
         startHeartbeatLoop()
 
         if lifecycleState == .starting {
-            lifecycleState = isConnected ? .online : .online
+            lifecycleState = .online
         }
     }
 
@@ -516,7 +677,7 @@ public final class EngineSupervisor {
             appendLog(
                 source: .llama,
                 level: .success,
-                message: "Обнаружен активный llama-server на 127.0.0.1:8080 — используем существующий Metal-инстанс"
+                message: "Обнаружен активный локальный сервер моделей Metal GPU на 127.0.0.1:8080"
             )
             return
         }
@@ -525,7 +686,7 @@ public final class EngineSupervisor {
             appendLog(
                 source: .llama,
                 level: .warning,
-                message: "llama-server не найден (/opt/homebrew/bin/llama-server). Агент продолжит работу через серверный/гибридный fallback."
+                message: "Локальный движок моделей (llama-server) не установлен. Агент продолжит работу в гибридном режиме."
             )
             return
         }
@@ -534,7 +695,7 @@ public final class EngineSupervisor {
             appendLog(
                 source: .llama,
                 level: .warning,
-                message: "GGUF модель для профиля «\(selectedProfile.title(.ru))» ещё не скачана. Откройте вкладку «Режим и модели» для загрузки или переключитесь на «Только ядро»."
+                message: "Модель для режима «\(selectedProfile.title(.ru))» ещё не загружена. Откройте «Режим и модели» для скачивания или выберите «Только ядро»."
             )
             return
         }
@@ -565,18 +726,19 @@ public final class EngineSupervisor {
             appendLog(
                 source: .llama,
                 level: .success,
-                message: "Запущен llama-server (Metal GPU -ngl 99, PID \(proc.processIdentifier)): \(modelName)"
+                message: "Запущен сервер локальных моделей Apple Metal (PID \(proc.processIdentifier)): \(modelName)"
             )
         } catch {
             appendLog(
                 source: .llama,
                 level: .error,
-                message: "Не удалось запустить llama-server: \(error.localizedDescription)"
+                message: "Не удалось запустить сервер моделей: \(error.localizedDescription)"
             )
         }
     }
 
     public func ensureSimMirrorRunning() {
+        guard liveMirrorEnabled else { return }
         if HardwareInspector.isTCPPortOpen(port: 9999) {
             simMirrorManagedActive = true
             deviceDiscovery.simMirrorActive = true
@@ -584,7 +746,7 @@ public final class EngineSupervisor {
         }
         guard simMirrorProcess == nil || !(simMirrorProcess?.isRunning ?? false) else { return }
         guard let mirrorBin = HardwareInspector.locateSimMirror() else {
-            appendLog(source: .mirror, level: .warning, message: "Бинарник SimMirror не найден; пропуск запуска зеркала :9999")
+            appendLog(source: .mirror, level: .warning, message: "Модуль видео-трансляции экрана симулятора не найден")
             return
         }
 
@@ -601,10 +763,10 @@ public final class EngineSupervisor {
             appendLog(
                 source: .mirror,
                 level: .success,
-                message: "SimMirror запущен на 127.0.0.1:9999 (ScreenCaptureKit MJPEG, PID \(proc.processIdentifier))"
+                message: "Прямая трансляция симулятора активна (ScreenCaptureKit, PID \(proc.processIdentifier))"
             )
         } catch {
-            appendLog(source: .mirror, level: .error, message: "Ошибка запуска SimMirror: \(error.localizedDescription)")
+            appendLog(source: .mirror, level: .error, message: "Ошибка запуска видео-трансляции: \(error.localizedDescription)")
         }
     }
 
@@ -622,8 +784,8 @@ public final class EngineSupervisor {
         guard let explorerDir = resolved.explorerDir else {
             appendLog(
                 source: .agent,
-                level: .warning,
-                message: "Модуль explorer не найден локально; активен встроенный режим heartbeat-сопряжения"
+                level: .info,
+                message: "Локальный исполнитель в режиме ожидания задач облачного сервера"
             )
             return
         }
@@ -653,14 +815,14 @@ public final class EngineSupervisor {
             appendLog(
                 source: .agent,
                 level: .info,
-                message: "Используется совместимый модуль explorer.worker (PYTHONPATH=\(explorerDir), TA_BUS_MODE=memory)"
+                message: "Запуск совместимого исполнителя тестовых прогонов (локальная шина в памяти)"
             )
             proc.arguments = ["-m", "explorer.worker"]
         } else {
             appendLog(
                 source: .agent,
                 level: .warning,
-                message: "Точка входа explorer.mac_agent не найдена в \(explorerDir)"
+                message: "Модуль исполнителя тестов не найден в папке \(explorerDir)"
             )
             return
         }
@@ -691,7 +853,7 @@ public final class EngineSupervisor {
                     self.appendLog(
                         source: .agent,
                         level: code == 0 ? .info : .warning,
-                        message: "Процесс Python-раннера завершился с кодом \(code)"
+                        message: "Исполнитель прогонов завершил сессию (код \(code))"
                     )
                 }
             }
@@ -703,13 +865,13 @@ public final class EngineSupervisor {
             appendLog(
                 source: .agent,
                 level: .success,
-                message: "Запущен Python-раннер (PID \(proc.processIdentifier), TA_BUS_MODE=memory, профиль \(selectedProfile.rawValue))"
+                message: "Исполнитель прогонов запущен (PID \(proc.processIdentifier), локальная шина в памяти)"
             )
         } catch {
             appendLog(
                 source: .agent,
                 level: .error,
-                message: "Не удалось запустить Python-раннер: \(error.localizedDescription)"
+                message: "Не удалось запустить исполнитель прогонов: \(error.localizedDescription)"
             )
         }
     }
@@ -785,7 +947,6 @@ public final class EngineSupervisor {
     }
 
     private func ingestProcessLine(_ line: String, source: ConsoleLogEntry.Source, isErrorStream: Bool) {
-        // Parse structured JSON events from `--json-events`
         if source == .agent,
            line.first == "{",
            let data = line.data(using: .utf8),
@@ -831,21 +992,25 @@ public final class EngineSupervisor {
             if let msg = json["message"] as? String {
                 appendLog(source: .agent, level: .success, message: msg, rawJSON: rawLine)
             } else if eventType == "agent_ready" {
-                let prof = (json["profile_mode"] as? String) ?? selectedProfile.rawValue
-                appendLog(source: .agent, level: .success, message: "Демон explorer.mac_agent готов (профиль: \(prof))", rawJSON: rawLine)
+                appendLog(source: .agent, level: .success, message: "Агент готов к приёму тестовых прогонов", rawJSON: rawLine)
             }
 
         case "run_started", "run_claimed", "claim":
             let runId = (json["run_id"] as? String) ?? "run"
             self.activeRunId = runId
             self.currentStep = (json["step"] as? Int) ?? 0
+            if let maxSteps = (json["max_steps"] as? Int) ?? (json["budget_steps"] as? Int), maxSteps > 0 {
+                self.totalEstimatedSteps = maxSteps
+            } else {
+                self.totalEstimatedSteps = 25
+            }
             self.screensFound = (json["screens_found"] as? Int) ?? (json["screens"] as? Int) ?? 0
             self.activeSimulator = (json["simulator"] as? String) ?? (json["device"] as? String) ?? "iOS Simulator"
             self.activeRunGoal = json["goal"] as? String
             self.lifecycleState = .busyOnRun
 
             let platform = ((json["platform"] as? String) ?? "ios").lowercased()
-            if platform.contains("ios") {
+            if platform.contains("ios") && liveMirrorEnabled {
                 ensureSimMirrorRunning()
             }
 
@@ -862,6 +1027,9 @@ public final class EngineSupervisor {
             }
             if let step = (json["step"] as? Int) ?? (json["step_idx"] as? Int) {
                 self.currentStep = step
+            }
+            if let maxSteps = (json["max_steps"] as? Int) ?? (json["budget_steps"] as? Int), maxSteps > 0 {
+                self.totalEstimatedSteps = maxSteps
             }
             if let screens = (json["screens_found"] as? Int) ?? (json["screens"] as? Int) {
                 self.screensFound = screens
@@ -890,7 +1058,7 @@ public final class EngineSupervisor {
             appendLog(
                 source: .agent,
                 level: lvl,
-                message: "Прогон #\(finishedId.prefix(8)) завершён (\(eventType)) · Шагов: \(self.currentStep), экранов: \(self.screensFound)",
+                message: "Прогон #\(finishedId.prefix(8)) завершён · Шагов: \(self.currentStep), экранов: \(self.screensFound)",
                 rawJSON: rawLine
             )
             self.activeRunId = nil
@@ -945,19 +1113,19 @@ public final class EngineSupervisor {
         activeRunGoal = nil
         lifecycleState = .offline
 
-        terminateProcess(&agentProcess, name: "Python MacAgent")
+        terminateProcess(&agentProcess, name: "Agent Worker")
         terminateProcess(&llamaProcess, name: "llama-server")
         terminateProcess(&simMirrorProcess, name: "SimMirror")
         llamaManagedActive = false
         simMirrorManagedActive = false
 
-        appendLog(source: .system, level: .info, message: "Движок Марков Агент остановлен")
+        appendLog(source: .system, level: .info, message: "Марков Агент остановлен")
     }
 
     public func terminateAllSynchronously() {
         heartbeatTask?.cancel()
         hardwareRefreshTask?.cancel()
-        terminateProcess(&agentProcess, name: "Python MacAgent")
+        terminateProcess(&agentProcess, name: "Agent Worker")
         terminateProcess(&llamaProcess, name: "llama-server")
         terminateProcess(&simMirrorProcess, name: "SimMirror")
     }
@@ -974,7 +1142,6 @@ public final class EngineSupervisor {
         guard proc.isRunning else { return }
         let pid = proc.processIdentifier
         proc.terminate()
-        // Brief non-blocking grace check, escalate to SIGKILL if stubborn
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.8) {
             if proc.isRunning {
                 kill(pid, SIGKILL)
@@ -982,7 +1149,7 @@ public final class EngineSupervisor {
         }
     }
 
-    // MARK: - Console Helpers
+    // MARK: - Console & Diagnostics Export
 
     public func appendLog(
         source: ConsoleLogEntry.Source,
@@ -1007,12 +1174,67 @@ public final class EngineSupervisor {
         consoleLogs.removeAll()
     }
 
-    public func copyLogsToClipboard() {
+    public func formattedDiagnosticsReport(entries: [ConsoleLogEntry]? = nil) -> String {
         let formatter = ISO8601DateFormatter()
-        let dump = consoleLogs.map { item in
-            "[\(formatter.string(from: item.timestamp))] [\(item.source.rawValue)] \(item.message)"
-        }.joined(separator: "\n")
+        let logs = entries ?? consoleLogs
+        var header: [String] = [
+            "=== Марков Агент · Диагностический отчёт (v\(Self.appVersion)) ===",
+            "Дата выгрузки: \(formatter.string(from: Date()))",
+            "Система: \(hardware.osVersionString) · \(hardware.chipName)",
+            "Память (ОЗУ): \(String(format: "%.1f", hardware.usedMemoryGB)) / \(hardware.totalMemoryGB) ГБ (\(hardware.memoryPressure.rawValue))",
+            "Свободно на SSD: \(String(format: "%.1f", hardware.freeDiskSpaceGB)) ГБ",
+            "Режим производительности: \(selectedProfile.rawValue)",
+            "Сервер: \(normalizedServerURL) (\(selectedPreset.rawValue))",
+            "Симуляторы iOS: \(deviceDiscovery.iosSimulators.count) (изолировано QA стендов: \(deviceDiscovery.filteredProtectedCount))",
+            "Трансляция экрана: \(liveMirrorEnabled ? "включена" : "отключена") (разрешение ScreenCaptureKit: \(deviceDiscovery.screenCaptureGranted))",
+            "=============================================================",
+            ""
+        ]
+        for item in logs {
+            header.append("[\(formatter.string(from: item.timestamp))] [\(item.source.rawValue)] [\(item.level.rawValue.uppercased())] \(item.message)")
+        }
+        return header.joined(separator: "\n")
+    }
+
+    public func copyLogsToClipboard(entries: [ConsoleLogEntry]? = nil) {
+        let dump = formattedDiagnosticsReport(entries: entries)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(dump, forType: .string)
+    }
+
+    public func exportDiagnosticsToFile(entries: [ConsoleLogEntry]? = nil) {
+        let panel = NSSavePanel()
+        panel.title = L10n.tr(language, ru: "Выгрузить диагностику Марков Агент", en: "Export Markov Agent Diagnostics")
+        panel.prompt = L10n.tr(language, ru: "Сохранить", en: "Save")
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "markov-agent-diagnostics-\(stamp).log"
+        panel.allowedContentTypes = [.log, .plainText]
+        panel.canCreateDirectories = true
+
+        if panel.runModal() == .OK, let url = panel.url {
+            let report = formattedDiagnosticsReport(entries: entries)
+            do {
+                try report.write(to: url, atomically: true, encoding: .utf8)
+                appendLog(
+                    source: .system,
+                    level: .success,
+                    message: L10n.tr(
+                        language,
+                        ru: "Диагностика сохранена: \(url.lastPathComponent)",
+                        en: "Diagnostics exported: \(url.lastPathComponent)"
+                    )
+                )
+            } catch {
+                appendLog(
+                    source: .system,
+                    level: .error,
+                    message: L10n.tr(
+                        language,
+                        ru: "Не удалось сохранить файл диагностики: \(error.localizedDescription)",
+                        en: "Failed to save diagnostics file: \(error.localizedDescription)"
+                    )
+                )
+            }
+        }
     }
 }

@@ -3,12 +3,49 @@ import AppKit
 
 public struct ModelFileSpec: Identifiable, Sendable {
     public let id: String
-    public let displayName: String
+    public let modelTitle: String
+    public let roleTitleRU: String
+    public let roleTitleEN: String
     public let canonicalFilename: String
     public let alternateFilenames: [String]
     public let downloadURL: URL
     public let approximateBytes: Int64
     public let isMMProj: Bool
+
+    public var displayName: String {
+        "\(modelTitle) (\(roleTitleEN))"
+    }
+
+    public func localizedDisplayName(_ lang: AppLanguage) -> String {
+        let role = (lang == .ru) ? roleTitleRU : roleTitleEN
+        return "\(modelTitle) — \(role)"
+    }
+
+    public func localizedRole(_ lang: AppLanguage) -> String {
+        lang == .ru ? roleTitleRU : roleTitleEN
+    }
+}
+
+public struct ModelLogicalGroup: Identifiable, Sendable {
+    public let id: String
+    public let titleRU: String
+    public let titleEN: String
+    public let subtitleRU: String
+    public let subtitleEN: String
+    public let symbolName: String
+    public let specs: [ModelFileSpec]
+
+    public func title(_ lang: AppLanguage) -> String {
+        lang == .ru ? titleRU : titleEN
+    }
+
+    public func subtitle(_ lang: AppLanguage) -> String {
+        lang == .ru ? subtitleRU : subtitleEN
+    }
+
+    public var totalApproximateBytes: Int64 {
+        specs.reduce(0) { $0 + $1.approximateBytes }
+    }
 }
 
 public struct ResolvedModelPair: Sendable {
@@ -34,6 +71,8 @@ public final class ModelPackManager {
     }
 
     public var installedFilesBySpecID: [String: String] = [:]
+    public var managedDownloadedCount: Int = 0
+    public var managedDownloadedBytes: Int64 = 0
     public var activeDownloadProfile: AgentProfile?
     public var isPaused: Bool = false
     public var currentDownloadingFile: String?
@@ -51,11 +90,13 @@ public final class ModelPackManager {
     private var speedSampleTime: Date = Date()
     private var speedSampleBytes: Int64 = 0
 
-    // MARK: - Western Model Stack (Google Gemma 4, Mistral Ministral 3 & Shieldstral, IBM Granite 4.1, Nomic Embed v2)
+    // MARK: - Local AI Model Stack (Apple Metal GGUF)
 
     public static let gemmaWeights = ModelFileSpec(
         id: "gemma4_e4b_weights",
-        displayName: "Google Gemma 4 E4B (Planner & Critic)",
+        modelTitle: "Google Gemma 4 E4B",
+        roleTitleRU: "Планировщик и критик",
+        roleTitleEN: "Planner & Critic",
         canonicalFilename: "gemma-4-E4B-it-Q4_K_M.gguf",
         alternateFilenames: [
             "gemma-4-E4B-it-Q4_K_M.gguf",
@@ -68,7 +109,9 @@ public final class ModelPackManager {
 
     public static let gemmaMMProj = ModelFileSpec(
         id: "gemma4_e4b_mmproj",
-        displayName: "Google Gemma 4 E4B Vision Projector",
+        modelTitle: "Google Gemma 4 E4B Vision",
+        roleTitleRU: "Визуальный проектор",
+        roleTitleEN: "Vision Projector",
         canonicalFilename: "gemma-4-E4B-it-mmproj-F16.gguf",
         alternateFilenames: [
             "gemma-4-E4B-it-mmproj-F16.gguf",
@@ -81,7 +124,9 @@ public final class ModelPackManager {
 
     public static let gemma2BWeights = ModelFileSpec(
         id: "gemma4_e2b_weights",
-        displayName: "Google Gemma 4 E2B (Reflection)",
+        modelTitle: "Google Gemma 4 E2B",
+        roleTitleRU: "Рефлексия",
+        roleTitleEN: "Reflection",
         canonicalFilename: "gemma-4-E2B_q4_0-it.gguf",
         alternateFilenames: [
             "gemma-4-E2B_q4_0-it.gguf",
@@ -94,7 +139,9 @@ public final class ModelPackManager {
 
     public static let gemma2BMMProj = ModelFileSpec(
         id: "gemma4_e2b_mmproj",
-        displayName: "Google Gemma 4 E2B Vision Projector",
+        modelTitle: "Google Gemma 4 E2B Vision",
+        roleTitleRU: "Визуальный проектор",
+        roleTitleEN: "Vision Projector",
         canonicalFilename: "gemma-4-E2B-it-mmproj.gguf",
         alternateFilenames: [
             "gemma-4-E2B-it-mmproj.gguf",
@@ -107,7 +154,9 @@ public final class ModelPackManager {
 
     public static let ministral8BWeights = ModelFileSpec(
         id: "ministral3_8b_weights",
-        displayName: "Mistral Ministral 3 8B (Grounder)",
+        modelTitle: "Mistral Ministral 3 8B",
+        roleTitleRU: "Наведение на элементы",
+        roleTitleEN: "UI Grounder",
         canonicalFilename: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
         alternateFilenames: [
             "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf"
@@ -119,7 +168,9 @@ public final class ModelPackManager {
 
     public static let ministral8BMMProj = ModelFileSpec(
         id: "ministral3_8b_mmproj",
-        displayName: "Mistral Ministral 3 8B Vision Projector",
+        modelTitle: "Mistral Ministral 3 8B Vision",
+        roleTitleRU: "Визуальный проектор",
+        roleTitleEN: "Vision Projector",
         canonicalFilename: "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf",
         alternateFilenames: [
             "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf"
@@ -131,7 +182,9 @@ public final class ModelPackManager {
 
     public static let ministral3BWeights = ModelFileSpec(
         id: "ministral3_3b_weights",
-        displayName: "Mistral Ministral 3 3B (Grounding Verifier)",
+        modelTitle: "Mistral Ministral 3 3B",
+        roleTitleRU: "Проверка наведения",
+        roleTitleEN: "Grounding Verifier",
         canonicalFilename: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
         alternateFilenames: [
             "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"
@@ -143,7 +196,9 @@ public final class ModelPackManager {
 
     public static let ministral3BMMProj = ModelFileSpec(
         id: "ministral3_3b_mmproj",
-        displayName: "Mistral Ministral 3 3B Vision Projector",
+        modelTitle: "Mistral Ministral 3 3B Vision",
+        roleTitleRU: "Визуальный проектор",
+        roleTitleEN: "Vision Projector",
         canonicalFilename: "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf",
         alternateFilenames: [
             "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf"
@@ -155,7 +210,9 @@ public final class ModelPackManager {
 
     public static let shieldstralWeights = ModelFileSpec(
         id: "shieldstral_3b_weights",
-        displayName: "Mistral Shieldstral 1.0 3B (Safety Guard)",
+        modelTitle: "Mistral Shieldstral 1.0 3B",
+        roleTitleRU: "Контроль безопасности",
+        roleTitleEN: "Safety Guard",
         canonicalFilename: "Shieldstral-1.0-3B-Q4_K_M.gguf",
         alternateFilenames: [
             "Shieldstral-1.0-3B-Q4_K_M.gguf"
@@ -167,7 +224,9 @@ public final class ModelPackManager {
 
     public static let graniteWeights = ModelFileSpec(
         id: "granite41_3b_weights",
-        displayName: "IBM Granite 4.1 3B (Ambiguity Resolver)",
+        modelTitle: "IBM Granite 4.1 3B",
+        roleTitleRU: "Разрешение неоднозначностей",
+        roleTitleEN: "Ambiguity Resolver",
         canonicalFilename: "granite-4.1-3b-Q4_K_M.gguf",
         alternateFilenames: [
             "granite-4.1-3b-Q4_K_M.gguf"
@@ -179,7 +238,9 @@ public final class ModelPackManager {
 
     public static let nomicEmbedWeights = ModelFileSpec(
         id: "nomic_embed_v2_moe",
-        displayName: "Nomic Embed Text v2 MoE (Memory)",
+        modelTitle: "Nomic Embed Text v2 MoE",
+        roleTitleRU: "Долговременная память",
+        roleTitleEN: "Long-Term Memory",
         canonicalFilename: "nomic-embed-text-v2-moe.Q8_0.gguf",
         alternateFilenames: [
             "nomic-embed-text-v2-moe.Q8_0.gguf"
@@ -189,7 +250,7 @@ public final class ModelPackManager {
         isMMProj: false
     )
 
-    public static let allWesternSpecs: [ModelFileSpec] = [
+    public static let allModelSpecs: [ModelFileSpec] = [
         gemmaWeights,
         gemmaMMProj,
         gemma2BWeights,
@@ -202,6 +263,64 @@ public final class ModelPackManager {
         graniteWeights,
         nomicEmbedWeights
     ]
+
+    public func logicalGroups(for profile: AgentProfile) -> [ModelLogicalGroup] {
+        switch profile {
+        case .coreOnly:
+            return []
+        case .compactAI:
+            return [
+                ModelLogicalGroup(
+                    id: "gemma4_compact",
+                    titleRU: "Google Gemma 4",
+                    titleEN: "Google Gemma 4",
+                    subtitleRU: "Планировщик, критик и мультимодальное зрение",
+                    subtitleEN: "Planner, critic & multimodal vision",
+                    symbolName: "sparkles",
+                    specs: [Self.gemmaWeights, Self.gemmaMMProj]
+                )
+            ]
+        case .fullAI:
+            return [
+                ModelLogicalGroup(
+                    id: "group_gemma4",
+                    titleRU: "Google Gemma 4",
+                    titleEN: "Google Gemma 4",
+                    subtitleRU: "Планировщик, критик и рефлексия с визуальными проекторами",
+                    subtitleEN: "Planner, critic & reflection with vision projectors",
+                    symbolName: "sparkles",
+                    specs: [Self.gemmaWeights, Self.gemmaMMProj, Self.gemma2BWeights, Self.gemma2BMMProj]
+                ),
+                ModelLogicalGroup(
+                    id: "group_ministral3",
+                    titleRU: "Mistral Ministral 3",
+                    titleEN: "Mistral Ministral 3",
+                    subtitleRU: "Точное визуальное наведение на элементы и верификация",
+                    subtitleEN: "High-precision UI grounding & verification",
+                    symbolName: "viewfinder",
+                    specs: [Self.ministral8BWeights, Self.ministral8BMMProj, Self.ministral3BWeights, Self.ministral3BMMProj]
+                ),
+                ModelLogicalGroup(
+                    id: "group_safety_ambiguity",
+                    titleRU: "Shieldstral & IBM Granite 4.1",
+                    titleEN: "Shieldstral & IBM Granite 4.1",
+                    subtitleRU: "Контроль безопасности действий и разрешение неоднозначностей",
+                    subtitleEN: "Action safety guardrails & ambiguity resolution",
+                    symbolName: "checkmark.shield",
+                    specs: [Self.shieldstralWeights, Self.graniteWeights]
+                ),
+                ModelLogicalGroup(
+                    id: "group_nomic",
+                    titleRU: "Nomic Embed v2",
+                    titleEN: "Nomic Embed v2",
+                    subtitleRU: "Векторная долговременная память исследованных экранов",
+                    subtitleEN: "Vector long-term memory for discovered screens",
+                    symbolName: "memorychip",
+                    specs: [Self.nomicEmbedWeights]
+                )
+            ]
+        }
+    }
 
     public init() {
         self.customModelsDirectory = UserDefaults.standard.string(forKey: Self.customDirDefaultsKey)
@@ -218,12 +337,17 @@ public final class ModelPackManager {
         self.urlSession = URLSession(configuration: config, delegate: bridge, delegateQueue: nil)
     }
 
+    /// Strict managed Application Support directory (`~/Library/Application Support/Markov/models`).
+    public var defaultAppSupportModelsDirectory: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport.appendingPathComponent("Markov/models", isDirectory: true)
+    }
+
     public var primaryManagedModelsDirectory: URL {
         if let custom = customModelsDirectory, !custom.isEmpty {
             return URL(fileURLWithPath: custom)
         }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("Markov/models", isDirectory: true)
+        return defaultAppSupportModelsDirectory
     }
 
     public var resumeDataDirectory: URL {
@@ -253,7 +377,7 @@ public final class ModelPackManager {
         case .compactAI:
             return [Self.gemmaWeights, Self.gemmaMMProj]
         case .fullAI:
-            return Self.allWesternSpecs
+            return Self.allModelSpecs
         }
     }
 
@@ -304,7 +428,7 @@ public final class ModelPackManager {
 
     public func scanInstalledModels() {
         var found: [String: String] = [:]
-        let allSpecs = Self.allWesternSpecs
+        let allSpecs = Self.allModelSpecs
         let fm = FileManager.default
 
         for spec in allSpecs {
@@ -323,19 +447,93 @@ public final class ModelPackManager {
             }
         }
         self.installedFilesBySpecID = found
+        refreshManagedFolderUsage()
     }
 
-    public func chooseCustomModelsFolder() {
+    public func refreshManagedFolderUsage() {
+        let fm = FileManager.default
+        let managedDir = defaultAppSupportModelsDirectory
+        guard let items = try? fm.contentsOfDirectory(
+            at: managedDir,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            managedDownloadedCount = 0
+            managedDownloadedBytes = 0
+            return
+        }
+
+        var count = 0
+        var bytes: Int64 = 0
+        for url in items where url.pathExtension.lowercased() == "gguf" {
+            if let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+               vals.isRegularFile == true {
+                count += 1
+                bytes += Int64(vals.fileSize ?? 0)
+            }
+        }
+        managedDownloadedCount = count
+        managedDownloadedBytes = bytes
+    }
+
+    /// Safely deletes ONLY model files inside the managed `~/Library/Application Support/Markov/models`
+    /// and partial resume chunks inside `~/Library/Application Support/Markov/downloads`.
+    @discardableResult
+    public func deleteManagedDownloadedModels() -> (deletedCount: Int, freedBytes: Int64) {
+        if activeDownloadProfile != nil {
+            cancelDownload()
+        }
+
+        let fm = FileManager.default
+        let managedDir = defaultAppSupportModelsDirectory
+        var deleted = 0
+        var freed: Int64 = 0
+
+        if let items = try? fm.contentsOfDirectory(
+            at: managedDir,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for url in items where url.pathExtension.lowercased() == "gguf" {
+                let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                if (try? fm.removeItem(at: url)) != nil {
+                    deleted += 1
+                    freed += size
+                }
+            }
+        }
+
+        if let resumeItems = try? fm.contentsOfDirectory(at: resumeDataDirectory, includingPropertiesForKeys: nil) {
+            for url in resumeItems {
+                try? fm.removeItem(at: url)
+            }
+        }
+
+        scanInstalledModels()
+        return (deleted, freed)
+    }
+
+    public func chooseCustomModelsFolder(language: AppLanguage = .ru) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.prompt = "Выбрать папку"
-        panel.message = "Выберите папку с локальными GGUF моделями (Gemma 4 / Ministral 3 / Granite 4.1 / Nomic)"
+        panel.prompt = L10n.tr(language, ru: "Выбрать папку", en: "Select Folder")
+        panel.message = L10n.tr(
+            language,
+            ru: "Выберите папку с локальными моделями ИИ в формате GGUF",
+            en: "Choose a folder containing local GGUF AI model files"
+        )
         if panel.runModal() == .OK, let url = panel.url {
             self.customModelsDirectory = url.path
         }
+    }
+
+    public func revealModelsFolderInFinder() {
+        let targetDir = primaryManagedModelsDirectory
+        try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(targetDir)
     }
 
     public func hasSavedResumeData(for profile: AgentProfile) -> Bool {
@@ -403,7 +601,7 @@ public final class ModelPackManager {
             task?.resume()
         } else {
             var req = URLRequest(url: next.downloadURL)
-            req.setValue("MarkovAgent/0.16.1 (macOS 27.3; arm64)", forHTTPHeaderField: "User-Agent")
+            req.setValue("MarkovAgent/0.16.2 (macOS 27.3; arm64)", forHTTPHeaderField: "User-Agent")
             let task = urlSession?.downloadTask(with: req)
             currentTask = task
             task?.resume()
@@ -523,7 +721,6 @@ private final class DownloadSessionBridge: NSObject, URLSessionDownloadDelegate,
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        // Move immediately to a safe staging URL before URLSession deletes `location`.
         let stagedURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("markov-dl-\(UUID().uuidString).gguf")
         do {

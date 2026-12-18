@@ -1,17 +1,23 @@
-# Марков Агент (`MarkovAgent.app`, v0.16.1)
+# Марков Агент (`MarkovAgent.app`, v0.16.2)
 
-Ультралёгкий нативный macOS 27.3 клиент и Menu Bar агент на **Swift 6.4 / SwiftUI Liquid Glass** (`< 1.5 МБ` бинарник, 0 сторонних зависимостей, без Electron, Docker и Redis).
+Ультралёгкий нативный macOS 27.3 клиент и Menu Bar агент на **Swift 6.4 / SwiftUI Liquid Glass** (`< 1.5 МБ` бинарник, 0 сторонних зависимостей, локальная шина в памяти без Electron, Docker и Redis).
 
-## Ключевые возможности
+## Ключевые возможности v0.16.2
 
-- **macOS 27.3 Liquid Glass UI**: Двойная сцена (`MenuBarExtra` `360×440` + Центр управления `Window("Марков Агент")`) на нативных API `GlassEffectContainer`, `.glassEffect(.regular, in: ...)`, `.buttonStyle(.glass)` / `.buttonStyle(.glassProminent)` и `.containerBackground(.ultraThinMaterial, for: .window)`, мгновенное переключение `RU / EN`.
-- **Сопряжение в 1 клик (`markov://`)**: Обработка ссылок `markov://connect?server=...&token=mkv_live_...&name=...&workspace=...` с сохранением токена в **macOS Keychain** (`Security.framework`) и живой проверкой `POST /api/internal/runs/heartbeat`.
-- **Три аппаратных профиля (от базовых 16 ГБ Mac до 96+ ГБ станций)**:
-  1. **Только ядро (`core_only`)** — `0 ГБ моделей · Мгновенный старт · < 300 МБ ОЗУ` (PUCT + Go-Explore + сценарии, скачивание моделей не требуется).
-  2. **Компактный ИИ (`compact_ai`)** — `Gemma 4 E4B Q4_K_M + mmproj (~5.8 ГБ)` с докачиваемой загрузкой из HuggingFace.
-  3. **Полный ИИ · 13 агентов (`full_ai`)** — полный стек из 11 западных моделей (`Google Gemma 4 E4B/E2B`, `Mistral Ministral 3 8B/3B`, `Shieldstral 1.0 3B`, `IBM Granite 4.1 3B`, `Nomic Embed v2`, `OmniParser v2`, `SigLIP 2`, `DeBERTa v3`, ~24 ГБ) для Mac от 36 ГБ объединённой памяти.
-- **Локальные симуляторы и эмуляторы**: Автообнаружение iOS симуляторов (`xcrun simctl list devices available -j` со строгой изоляцией стендов `QA Еда` / `QA Food`), Android AVD и `SimMirror` (`ScreenCaptureKit` на `127.0.0.1:9999`).
-- **Супервизор процессов (`EngineSupervisor`)**: Запуск `python3 -m explorer.mac_agent --json-events` с `TA_BUS_MODE=memory`, опциональный `llama-server` (`-ngl 99` Metal GPU) и `SimMirror`, живой JSON-журнал и чистое завершение дочерних процессов при выходе.
+- **Apple HIG macOS 27.3 Liquid Glass & WCAG 2.2 AA / APCA**:
+  - Адаптивная динамическая палитра `MarkovPalette` (`NSColor` Light/Dark с контрастом `>= 5.1:1–6.0:1`), полная поддержка `accessibilityReduceTransparency` (чистые непрозрачные поверхности с рамкой `1px`) и `accessibilityReduceMotion` (отключение бесконечной пульсации), клавиатурный фокус (`.focusable()` + `.focusEffect()`) и VoiceOver-метки.
+  - Боковая панель в стиле Xcode 27 / Finder с монохромными/акцентными SF Symbols (`15pt .medium`), концентрической геометрией (`r=14` / `r=8`, `6pt` отступ, `minHeight: 32pt`), системным меню `CommandMenu` и окном настроек (`⌘,`).
+  - Обновлённый **Menu Bar Popover** в стиле Пункта управления macOS: переключатель активности, карточка активного прогона в цвете **Indigo**, быстрый выбор режима производительности, плитки телеметрии и команды **«Открыть Марков Агент» (`⌘0`)** / **«Завершить Марков Агент» (`⌘Q`)**.
+- **Сопряжение, отвязка и фоновая работа (`markov://`)**:
+  - Карточка первого запуска с проверкой готовности (`Xcode`, `Симуляторы`) и карточка подключённого Mac с отвязкой **«Отвязать Mac»** (очистка `macOS Keychain`), блокировка URL для пресетов `Vercel Cloud` / `Локальный` и редактируемый `Корпоративный` режим.
+  - Автозапуск при входе в macOS через `SMAppService.mainApp` и переключатель прямой видео-трансляции симулятора в облако.
+- **Шкала ОЗУ + SSD и 3 режима производительности с защитой 16 ГБ Mac**:
+  1. **Только ядро (`core_only`)** — `0 ГБ моделей · < 300 МБ ОЗУ` + опциональная карточка загрузки `Компактного ИИ` в 1 клик.
+  2. **Компактный ИИ (`compact_ai`)** — `Google Gemma 4 E4B · 6.1 ГБ` на Apple Metal с докачиваемой загрузкой.
+  3. **Полный ИИ · 13 ролей (`full_ai`)** — 11 моделей локального ИИ (`Google Gemma 4`, `Mistral Ministral 3`, `Shieldstral & IBM Granite 4.1`, `Nomic Embed v2`, ~24 ГБ) с защитным предупреждением для Mac с памятью `< 32 ГБ` и безопасным удалением скачанных моделей из `~/Library/Application Support/Markov/models`.
+- **Симуляторы и Журнал событий**:
+  - Мгновенный поиск и фильтры симуляторов (`Все`, `Запущенные`, `iOS`, `Android`), баннер доступа `ScreenCaptureKit` и изоляция стендов `QA Еда`.
+  - Фильтры журнала (`Все`, `Агент`, `Модели`, `Трансляция`, `Ошибки`), пауза автопрокрутки и экспорт диагностического `.log` отчёта (`NSSavePanel`).
 
 ## Сборка и упаковка
 

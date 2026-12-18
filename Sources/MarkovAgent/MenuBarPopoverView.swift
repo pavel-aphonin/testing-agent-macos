@@ -4,7 +4,7 @@ import AppKit
 public struct MenuBarPopoverView: View {
     @Bindable var supervisor: EngineSupervisor
     @Environment(\.openWindow) private var openWindow
-    @Namespace private var menuGlassNamespace
+    @State private var showMenuOOMWarning: Bool = false
 
     public init(supervisor: EngineSupervisor) {
         self.supervisor = supervisor
@@ -12,217 +12,411 @@ public struct MenuBarPopoverView: View {
 
     private var lang: AppLanguage { supervisor.language }
 
+    private var serverHostSubtitle: String {
+        let host = URL(string: supervisor.normalizedServerURL)?.host ?? supervisor.selectedPreset.subtitle
+        return "\(supervisor.workspaceName) · \(host)"
+    }
+
     public var body: some View {
         ZStack {
             AmbientAuroraBackground()
 
-            GlassEffectContainer(spacing: 12) {
-                VStack(alignment: .leading, spacing: 12) {
-                    // Header
-                    HStack(spacing: 10) {
-                        MarkovGlassEmblemView(size: 32)
+            GlassEffectContainer(spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
+                    // 1. Control Center Top Header with Native Toggle Switch
+                    headerRow
 
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(L10n.tr(lang, ru: "Марков Агент", en: "Markov Agent"))
-                                .font(.system(size: 14, weight: .bold))
-                            Text("v0.16.1 · \(supervisor.hardware.chipName)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        PulsingStatusPill(
-                            state: supervisor.lifecycleState,
-                            latencyMs: supervisor.latencyMs,
-                            language: lang
-                        )
-                        .glassEffectID("menubar-status", in: menuGlassNamespace)
-                    }
-
-                    // Server & Workspace Card
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Image(systemName: "building.2.crop.circle.fill")
-                                .foregroundStyle(MarkovPalette.red)
-                            Text(supervisor.workspaceName)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .lineLimit(1)
-                            Spacer()
-                            Text(supervisor.runnerName)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        HStack(spacing: 6) {
-                            Image(systemName: "network")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                            Text(supervisor.normalizedServerURL)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassEffect(
-                        .regular,
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-
-                    // Active Hardware Profile Pill
-                    HStack(spacing: 8) {
-                        Image(systemName: supervisor.selectedProfile.symbolName)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(MarkovPalette.red)
-                        Text(supervisor.selectedProfile.pillTitle(lang))
-                            .font(.system(size: 12, weight: .semibold))
-                        Spacer()
-                        Text("\(supervisor.hardware.totalMemoryGB) GB")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-
-                    // Live Active Run Card (or Readiness Card when idle)
+                    // 2. Active Run Tile (Indigo) OR Idle Readiness Card
                     if let runId = supervisor.activeRunId {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Label(
-                                    L10n.tr(lang, ru: "Активный прогон", en: "Active Run"),
-                                    systemImage: "play.circle.fill"
-                                )
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(MarkovPalette.amber)
-
-                                Spacer()
-
-                                Text("#\(runId.prefix(8))")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            HStack(spacing: 14) {
-                                metricMini(
-                                    title: L10n.tr(lang, ru: "Шаг", en: "Step"),
-                                    value: "\(supervisor.currentStep)"
-                                )
-                                metricMini(
-                                    title: L10n.tr(lang, ru: "Экраны", en: "Screens"),
-                                    value: "\(supervisor.screensFound)"
-                                )
-                                metricMini(
-                                    title: L10n.tr(lang, ru: "Симулятор", en: "Simulator"),
-                                    value: supervisor.activeSimulator ?? "iOS"
-                                )
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassEffect(
-                            .regular.tint(MarkovPalette.amber.opacity(0.14)),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
+                        activeRunTile(runId: runId)
                     } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Image(systemName: supervisor.isEngineRunning ? "antenna.radiowaves.left.and.right" : "moon.zzz.fill")
-                                    .foregroundStyle(supervisor.isEngineRunning ? MarkovPalette.emerald : .secondary)
-                                Text(
-                                    supervisor.isEngineRunning
-                                        ? L10n.tr(lang, ru: "Ожидание задач от сервера…", en: "Polling for pending test runs…")
-                                        : L10n.tr(lang, ru: "Движок остановлен", en: "Engine stopped")
-                                )
-                                .font(.system(size: 12, weight: .semibold))
-                                Spacer()
-                            }
-
-                            Text(
-                                L10n.tr(
-                                    lang,
-                                    ru: "Доступно iOS симуляторов: \(supervisor.deviceDiscovery.iosSimulators.count) · ОЗУ: \(String(format: "%.1f", supervisor.hardware.usedMemoryGB))/\(supervisor.hardware.totalMemoryGB) ГБ",
-                                    en: "Available iOS simulators: \(supervisor.deviceDiscovery.iosSimulators.count) · RAM: \(String(format: "%.1f", supervisor.hardware.usedMemoryGB))/\(supervisor.hardware.totalMemoryGB) GB"
-                                )
-                            )
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassEffect(
-                            .regular,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
+                        idleReadinessCard
                     }
 
-                    Spacer(minLength: 4)
+                    // 3. Inline 3-Row «Режим производительности» Quick Selector
+                    performanceModeCard
 
-                    // Primary Start / Stop Button
-                    Button {
-                        withAnimation(.interactiveSpring(response: 0.32, dampingFraction: 0.8)) {
-                            supervisor.toggleEngine()
-                        }
-                    } label: {
-                        HStack {
-                            Image(systemName: supervisor.isEngineRunning ? "stop.fill" : "play.fill")
-                            Text(
-                                supervisor.isEngineRunning
-                                    ? L10n.tr(lang, ru: "Остановить агент", en: "Stop Engine")
-                                    : L10n.tr(lang, ru: "Запустить агент", en: "Start Engine")
-                            )
-                            .fontWeight(.semibold)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.glassProminent)
-                    .tint(supervisor.isEngineRunning ? MarkovPalette.amber : MarkovPalette.red)
-                    .controlSize(.large)
+                    // 4. Compact 2-Tile Telemetry Row («Чип и память», «Трансляция в облако»)
+                    telemetryTwoTileRow
 
-                    // Secondary actions: Open Control Center + Quit
-                    HStack(spacing: 8) {
-                        Button {
-                            openWindow(id: "main")
-                            NSApp.activate(ignoringOtherApps: true)
-                        } label: {
-                            Label(
-                                L10n.tr(lang, ru: "Открыть центр управления", en: "Open Control Center"),
-                                systemImage: "macwindow"
-                            )
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
+                    Divider()
 
-                        Button {
-                            supervisor.terminateAllSynchronously()
-                            NSApp.terminate(nil)
-                        } label: {
-                            Text(L10n.tr(lang, ru: "Выход", en: "Quit"))
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .buttonStyle(.glass)
-                    }
+                    // 5. HIG-Compliant Footer Commands («Открыть Марков Агент» ⌘0, «Завершить Марков Агент» ⌘Q)
+                    footerCommands
                 }
-                .padding(16)
+                .padding(14)
             }
         }
-        .frame(width: 360, height: 440)
+        .frame(width: 356)
+        .alert(
+            L10n.tr(lang, ru: "Рекомендуется Компактный ИИ", en: "Compact AI Recommended"),
+            isPresented: $showMenuOOMWarning
+        ) {
+            Button(L10n.tr(lang, ru: "Выбрать «Компактный ИИ»", en: "Choose 'Compact AI'")) {
+                supervisor.selectedProfile = .compactAI
+            }
+            Button(L10n.tr(lang, ru: "Отмена", en: "Cancel"), role: .cancel) {}
+            Button(L10n.tr(lang, ru: "Всё равно включить (36+ ГБ)", en: "Enable Full AI Anyway"), role: .destructive) {
+                supervisor.selectedProfile = .fullAI
+            }
+        } message: {
+            Text(
+                L10n.tr(
+                    lang,
+                    ru: "На этом Mac установлено \(supervisor.hardware.totalMemoryGB) ГБ памяти. Полный стек из 11 моделей рассчитан на 36+ ГБ и может замедлить macOS и Xcode. Рекомендуем «Только ядро» или «Компактный ИИ».",
+                    en: "This Mac has \(supervisor.hardware.totalMemoryGB) GB memory. The full 11-model stack targets 36+ GB and may slow down macOS and Xcode."
+                )
+            )
+        }
     }
 
-    private func metricMini(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 10))
+    // MARK: - 1. Top Header
+
+    private var headerRow: some View {
+        HStack(spacing: 10) {
+            MarkovGlassEmblemView(size: 32)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L10n.tr(lang, ru: "Марков Агент", en: "Markov Agent"))
+                    .font(.system(size: 13.5, weight: .bold))
+                Text(serverHostSubtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 6)
+
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { supervisor.isEngineRunning },
+                    set: { wantRunning in
+                        if wantRunning && !supervisor.isEngineRunning {
+                            Task { await supervisor.startEngine() }
+                        } else if !wantRunning && supervisor.isEngineRunning {
+                            supervisor.stopEngine()
+                        }
+                    }
+                )
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .accessibilityLabel(
+                L10n.tr(
+                    lang,
+                    ru: "Включить Марков Агент",
+                    en: "Enable Markov Agent"
+                )
+            )
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+    }
+
+    // MARK: - 2. Active Run Tile (Indigo) / Idle Card
+
+    private func activeRunTile(runId: String) -> some View {
+        let totalSteps = Double(max(supervisor.totalEstimatedSteps, max(supervisor.currentStep, 1)))
+        let progress = min(max(Double(supervisor.currentStep) / totalSteps, 0.06), 1.0)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label(
+                    L10n.tr(lang, ru: "Активный прогон", en: "Active Run"),
+                    systemImage: "sparkles.tv"
+                )
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(MarkovPalette.indigo)
+
+                Spacer()
+
+                Text("#\(runId.prefix(8))")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(MarkovPalette.indigo)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(MarkovPalette.indigo.opacity(0.16), in: Capsule())
+            }
+
+            if let goal = supervisor.activeRunGoal, !goal.isEmpty {
+                Text(goal)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(2)
+            }
+
+            ProgressView(value: progress, total: 1.0)
+                .tint(MarkovPalette.indigo)
+
+            HStack(spacing: 10) {
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "Шаг \(supervisor.currentStep) · Экранов: \(supervisor.screensFound)",
+                        en: "Step \(supervisor.currentStep) · Screens: \(supervisor.screensFound)"
+                    )
+                )
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .lineLimit(1)
+
+                Text("· \(supervisor.activeSimulator ?? "iOS")")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer()
+            }
+
+            Button {
+                supervisor.stopActiveRun()
+            } label: {
+                Label(
+                    L10n.tr(lang, ru: "Остановить прогон", en: "Stop Run"),
+                    systemImage: "stop.circle.fill"
+                )
+                .font(.system(size: 11.5, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel(L10n.tr(lang, ru: "Остановить активный прогон", en: "Stop active test run"))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .markovGlassCard(cornerRadius: 14, tint: MarkovPalette.indigo.opacity(0.12))
+    }
+
+    private var idleReadinessCard: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill((supervisor.isEngineRunning ? MarkovPalette.emerald : Color.secondary).opacity(0.16))
+                    .frame(width: 30, height: 30)
+                Image(systemName: supervisor.isEngineRunning ? "checkmark.circle.fill" : "power.circle")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(supervisor.isEngineRunning ? MarkovPalette.emerald : .secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(
+                    supervisor.isEngineRunning
+                        ? L10n.tr(lang, ru: "Готов · Ожидание запусков", en: "Ready · Awaiting Runs")
+                        : L10n.tr(lang, ru: "Агент остановлен", en: "Agent Stopped")
+                )
+                .font(.system(size: 12.5, weight: .semibold))
+
+                Text(
+                    supervisor.isEngineRunning
+                        ? L10n.tr(
+                            lang,
+                            ru: "Симуляторов iOS: \(supervisor.deviceDiscovery.iosSimulators.count)\(supervisor.latencyMs != nil ? " · отклик \(supervisor.latencyMs!) мс" : "")",
+                            en: "iOS Simulators: \(supervisor.deviceDiscovery.iosSimulators.count)\(supervisor.latencyMs != nil ? " · \(supervisor.latencyMs!) ms" : "")"
+                        )
+                        : L10n.tr(
+                            lang,
+                            ru: "Включите тумблер сверху для приёма задач",
+                            en: "Turn on the switch above to accept runs"
+                        )
+                )
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .markovGlassCard(cornerRadius: 14)
+    }
+
+    // MARK: - 3. Inline 3-Row «Режим производительности» Quick Selector
+
+    private var performanceModeCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.tr(lang, ru: "Режим производительности", en: "Performance Mode"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 2) {
+                ForEach(AgentProfile.allCases) { profile in
+                    let isSelected = supervisor.selectedProfile == profile
+                    Button {
+                        if profile == .fullAI && supervisor.hardware.totalMemoryGB < 32 && !isSelected {
+                            showMenuOOMWarning = true
+                        } else {
+                            withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.86)) {
+                                supervisor.selectedProfile = profile
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: profile.symbolName)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(isSelected ? MarkovPalette.blue : .secondary)
+                                .frame(width: 18)
+
+                            Text(profile.shortTitle(lang))
+                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(.primary)
+
+                            Spacer()
+
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(MarkovPalette.blue)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 28)
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(MarkovPalette.blue.opacity(0.13))
+                        }
+                    }
+                    .focusable()
+                    .focusEffect(cornerRadius: 8)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(5)
+            .markovGlassCard(cornerRadius: 13)
+        }
+    }
+
+    // MARK: - 4. Compact 2-Tile Telemetry Row
+
+    private var telemetryTwoTileRow: some View {
+        HStack(spacing: 8) {
+            // Tile 1: Chip & Memory
+            VStack(alignment: .leading, spacing: 3) {
+                Label(
+                    L10n.tr(lang, ru: "Чип и память", en: "Chip & Memory"),
+                    systemImage: "memorychip"
+                )
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+                Text(supervisor.hardware.chipName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "\(String(format: "%.1f", supervisor.hardware.usedMemoryGB)) / \(supervisor.hardware.totalMemoryGB) ГБ ОЗУ",
+                        en: "\(String(format: "%.1f", supervisor.hardware.usedMemoryGB)) / \(supervisor.hardware.totalMemoryGB) GB RAM"
+                    )
+                )
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .markovGlassCard(cornerRadius: 12)
+
+            // Tile 2: Cloud Stream
+            Button {
+                supervisor.liveMirrorEnabled.toggle()
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(
+                        L10n.tr(lang, ru: "Трансляция в облако", en: "Cloud Stream"),
+                        systemImage: supervisor.liveMirrorEnabled ? "video.fill" : "video.slash"
+                    )
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(supervisor.liveMirrorEnabled ? MarkovPalette.emerald : .secondary)
+
+                    Text(
+                        supervisor.deviceDiscovery.simMirrorActive
+                            ? L10n.tr(lang, ru: "В эфире", en: "Streaming Live")
+                            : (supervisor.liveMirrorEnabled
+                                ? L10n.tr(lang, ru: "Включена", en: "Enabled")
+                                : L10n.tr(lang, ru: "Отключена", en: "Off"))
+                    )
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                    Text(
+                        supervisor.deviceDiscovery.screenCaptureGranted
+                            ? L10n.tr(lang, ru: "Захват разрешён", en: "Capture ready")
+                            : L10n.tr(lang, ru: "Нужен доступ", en: "Permission needed")
+                    )
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .markovGlassCard(
+                cornerRadius: 12,
+                tint: supervisor.liveMirrorEnabled ? MarkovPalette.emerald.opacity(0.08) : nil,
+                interactive: true
+            )
+            .focusable()
+            .focusEffect(cornerRadius: 12)
+            .accessibilityLabel(
+                L10n.tr(
+                    lang,
+                    ru: "Трансляция в облако: \(supervisor.liveMirrorEnabled ? "включена" : "отключена")",
+                    en: "Cloud stream: \(supervisor.liveMirrorEnabled ? "enabled" : "disabled")"
+                )
+            )
+        }
+    }
+
+    // MARK: - 5. HIG Footer Commands («Открыть Марков Агент» ⌘0, «Завершить Марков Агент» ⌘Q)
+
+    private var footerCommands: some View {
+        VStack(spacing: 2) {
+            Button {
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            } label: {
+                HStack {
+                    Text(L10n.tr(lang, ru: "Открыть Марков Агент", en: "Open Markov Agent"))
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    Text("⌘0")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("0", modifiers: .command)
+            .focusable()
+            .focusEffect(cornerRadius: 7)
+
+            Button {
+                supervisor.terminateAllSynchronously()
+                NSApp.terminate(nil)
+            } label: {
+                HStack {
+                    Text(L10n.tr(lang, ru: "Завершить Марков Агент", en: "Quit Markov Agent"))
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    Text("⌘Q")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("q", modifiers: .command)
+            .focusable()
+            .focusEffect(cornerRadius: 7)
         }
     }
 }
