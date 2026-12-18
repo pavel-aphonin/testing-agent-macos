@@ -51,9 +51,11 @@ public final class ModelPackManager {
     private var speedSampleTime: Date = Date()
     private var speedSampleBytes: Int64 = 0
 
+    // MARK: - Western Model Stack (Google Gemma 4, Mistral Ministral 3 & Shieldstral, IBM Granite 4.1, Nomic Embed v2)
+
     public static let gemmaWeights = ModelFileSpec(
         id: "gemma4_e4b_weights",
-        displayName: "Gemma 4 E4B (Q4_K_M)",
+        displayName: "Google Gemma 4 E4B (Planner & Critic)",
         canonicalFilename: "gemma-4-E4B-it-Q4_K_M.gguf",
         alternateFilenames: [
             "gemma-4-E4B-it-Q4_K_M.gguf",
@@ -66,44 +68,140 @@ public final class ModelPackManager {
 
     public static let gemmaMMProj = ModelFileSpec(
         id: "gemma4_e4b_mmproj",
-        displayName: "Gemma 4 E4B Vision Projector (F16)",
+        displayName: "Google Gemma 4 E4B Vision Projector",
         canonicalFilename: "gemma-4-E4B-it-mmproj-F16.gguf",
         alternateFilenames: [
             "gemma-4-E4B-it-mmproj-F16.gguf",
             "gemma-4-E4B-it-mmproj.gguf"
         ],
         downloadURL: URL(string: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/mmproj-F16.gguf")!,
-        approximateBytes: 850_000_000,
+        approximateBytes: 946_000_000,
         isMMProj: true
     )
 
-    public static let qwenWeights = ModelFileSpec(
-        id: "qwen35_35b_a3b_weights",
-        displayName: "Qwen 3.5 35B-A3B MoE (UD-Q4_K_XL)",
-        canonicalFilename: "Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf",
+    public static let gemma2BWeights = ModelFileSpec(
+        id: "gemma4_e2b_weights",
+        displayName: "Google Gemma 4 E2B (Reflection)",
+        canonicalFilename: "gemma-4-E2B_q4_0-it.gguf",
         alternateFilenames: [
-            "Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf",
-            "Qwen3.5-35B-A3B-Q4_K_M.gguf",
-            "Qwen3.6-27B-UD-Q4_K_XL.gguf"
+            "gemma-4-E2B_q4_0-it.gguf",
+            "gemma-4-E2B-it-Q4_K_M.gguf"
         ],
-        downloadURL: URL(string: "https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF/resolve/main/Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf")!,
-        approximateBytes: 22_400_000_000,
+        downloadURL: URL(string: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf")!,
+        approximateBytes: 3_350_000_000,
         isMMProj: false
     )
 
-    public static let qwenMMProj = ModelFileSpec(
-        id: "qwen35_35b_a3b_mmproj",
-        displayName: "Qwen 3.5 35B-A3B Vision Projector (F16)",
-        canonicalFilename: "Qwen3.5-35B-A3B-mmproj-F16.gguf",
+    public static let gemma2BMMProj = ModelFileSpec(
+        id: "gemma4_e2b_mmproj",
+        displayName: "Google Gemma 4 E2B Vision Projector",
+        canonicalFilename: "gemma-4-E2B-it-mmproj.gguf",
         alternateFilenames: [
-            "Qwen3.5-35B-A3B-mmproj-F16.gguf",
-            "mmproj-F16-qwen36.gguf",
-            "Qwen3.5-35B-A3B-mmproj.gguf"
+            "gemma-4-E2B-it-mmproj.gguf",
+            "gemma-4-E2B-it-mmproj-F16.gguf"
         ],
-        downloadURL: URL(string: "https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf")!,
-        approximateBytes: 2_100_000_000,
+        downloadURL: URL(string: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/mmproj-F16.gguf")!,
+        approximateBytes: 941_000_000,
         isMMProj: true
     )
+
+    public static let ministral8BWeights = ModelFileSpec(
+        id: "ministral3_8b_weights",
+        displayName: "Mistral Ministral 3 8B (Grounder)",
+        canonicalFilename: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+        alternateFilenames: [
+            "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf"
+        ],
+        downloadURL: URL(string: "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/main/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf")!,
+        approximateBytes: 5_150_000_000,
+        isMMProj: false
+    )
+
+    public static let ministral8BMMProj = ModelFileSpec(
+        id: "ministral3_8b_mmproj",
+        displayName: "Mistral Ministral 3 8B Vision Projector",
+        canonicalFilename: "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf",
+        alternateFilenames: [
+            "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf"
+        ],
+        downloadURL: URL(string: "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/main/Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf")!,
+        approximateBytes: 858_000_000,
+        isMMProj: true
+    )
+
+    public static let ministral3BWeights = ModelFileSpec(
+        id: "ministral3_3b_weights",
+        displayName: "Mistral Ministral 3 3B (Grounding Verifier)",
+        canonicalFilename: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+        alternateFilenames: [
+            "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"
+        ],
+        downloadURL: URL(string: "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf")!,
+        approximateBytes: 2_150_000_000,
+        isMMProj: false
+    )
+
+    public static let ministral3BMMProj = ModelFileSpec(
+        id: "ministral3_3b_mmproj",
+        displayName: "Mistral Ministral 3 3B Vision Projector",
+        canonicalFilename: "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf",
+        alternateFilenames: [
+            "Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf"
+        ],
+        downloadURL: URL(string: "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf")!,
+        approximateBytes: 842_000_000,
+        isMMProj: true
+    )
+
+    public static let shieldstralWeights = ModelFileSpec(
+        id: "shieldstral_3b_weights",
+        displayName: "Mistral Shieldstral 1.0 3B (Safety Guard)",
+        canonicalFilename: "Shieldstral-1.0-3B-Q4_K_M.gguf",
+        alternateFilenames: [
+            "Shieldstral-1.0-3B-Q4_K_M.gguf"
+        ],
+        downloadURL: URL(string: "https://huggingface.co/mistralai/Shieldstral-1.0-3B-GGUF/resolve/main/Shieldstral-1.0-3B-Q4_K_M.gguf")!,
+        approximateBytes: 2_100_000_000,
+        isMMProj: false
+    )
+
+    public static let graniteWeights = ModelFileSpec(
+        id: "granite41_3b_weights",
+        displayName: "IBM Granite 4.1 3B (Ambiguity Resolver)",
+        canonicalFilename: "granite-4.1-3b-Q4_K_M.gguf",
+        alternateFilenames: [
+            "granite-4.1-3b-Q4_K_M.gguf"
+        ],
+        downloadURL: URL(string: "https://huggingface.co/ibm-granite/granite-4.1-3b-GGUF/resolve/main/granite-4.1-3b-Q4_K_M.gguf")!,
+        approximateBytes: 2_100_000_000,
+        isMMProj: false
+    )
+
+    public static let nomicEmbedWeights = ModelFileSpec(
+        id: "nomic_embed_v2_moe",
+        displayName: "Nomic Embed Text v2 MoE (Memory)",
+        canonicalFilename: "nomic-embed-text-v2-moe.Q8_0.gguf",
+        alternateFilenames: [
+            "nomic-embed-text-v2-moe.Q8_0.gguf"
+        ],
+        downloadURL: URL(string: "https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe-GGUF/resolve/main/nomic-embed-text-v2-moe.Q8_0.gguf")!,
+        approximateBytes: 550_000_000,
+        isMMProj: false
+    )
+
+    public static let allWesternSpecs: [ModelFileSpec] = [
+        gemmaWeights,
+        gemmaMMProj,
+        gemma2BWeights,
+        gemma2BMMProj,
+        ministral8BWeights,
+        ministral8BMMProj,
+        ministral3BWeights,
+        ministral3BMMProj,
+        shieldstralWeights,
+        graniteWeights,
+        nomicEmbedWeights
+    ]
 
     public init() {
         self.customModelsDirectory = UserDefaults.standard.string(forKey: Self.customDirDefaultsKey)
@@ -144,6 +242,7 @@ public final class ModelPackManager {
         dirs.append("\(home)/Models")
         dirs.append("/Users/pavelafonin/Projects/AI/testing-agent-infra/volumes/llm-models")
         dirs.append("\(home)/Library/Application Support/TypeAhead/Models")
+        dirs.append("\(home)/.lmstudio/models/nomic-ai/nomic-embed-text-v2-moe-GGUF")
         return dirs
     }
 
@@ -154,7 +253,7 @@ public final class ModelPackManager {
         case .compactAI:
             return [Self.gemmaWeights, Self.gemmaMMProj]
         case .fullAI:
-            return [Self.gemmaWeights, Self.gemmaMMProj, Self.qwenWeights, Self.qwenMMProj]
+            return Self.allWesternSpecs
         }
     }
 
@@ -165,8 +264,11 @@ public final class ModelPackManager {
         case .compactAI:
             return installedFilesBySpecID[Self.gemmaWeights.id] != nil
         case .fullAI:
-            return installedFilesBySpecID[Self.qwenWeights.id] != nil
-                && installedFilesBySpecID[Self.gemmaWeights.id] != nil
+            return installedFilesBySpecID[Self.gemmaWeights.id] != nil
+                && installedFilesBySpecID[Self.ministral8BWeights.id] != nil
+                && installedFilesBySpecID[Self.ministral3BWeights.id] != nil
+                && installedFilesBySpecID[Self.graniteWeights.id] != nil
+                && installedFilesBySpecID[Self.shieldstralWeights.id] != nil
         }
     }
 
@@ -179,23 +281,7 @@ public final class ModelPackManager {
         switch profile {
         case .coreOnly:
             return nil
-        case .compactAI:
-            guard let weights = installedFilesBySpecID[Self.gemmaWeights.id] else { return nil }
-            let mmproj = installedFilesBySpecID[Self.gemmaMMProj.id]
-            return ResolvedModelPair(
-                modelPath: weights,
-                mmprojPath: mmproj,
-                sourceDirectory: URL(fileURLWithPath: weights).deletingLastPathComponent().path
-            )
-        case .fullAI:
-            if let qwen = installedFilesBySpecID[Self.qwenWeights.id] {
-                let mmproj = installedFilesBySpecID[Self.qwenMMProj.id]
-                return ResolvedModelPair(
-                    modelPath: qwen,
-                    mmprojPath: mmproj,
-                    sourceDirectory: URL(fileURLWithPath: qwen).deletingLastPathComponent().path
-                )
-            }
+        case .compactAI, .fullAI:
             if let gemma = installedFilesBySpecID[Self.gemmaWeights.id] {
                 let mmproj = installedFilesBySpecID[Self.gemmaMMProj.id]
                 return ResolvedModelPair(
@@ -204,13 +290,21 @@ public final class ModelPackManager {
                     sourceDirectory: URL(fileURLWithPath: gemma).deletingLastPathComponent().path
                 )
             }
+            if let ministral = installedFilesBySpecID[Self.ministral8BWeights.id] {
+                let mmproj = installedFilesBySpecID[Self.ministral8BMMProj.id]
+                return ResolvedModelPair(
+                    modelPath: ministral,
+                    mmprojPath: mmproj,
+                    sourceDirectory: URL(fileURLWithPath: ministral).deletingLastPathComponent().path
+                )
+            }
             return nil
         }
     }
 
     public func scanInstalledModels() {
         var found: [String: String] = [:]
-        let allSpecs = [Self.gemmaWeights, Self.gemmaMMProj, Self.qwenWeights, Self.qwenMMProj]
+        let allSpecs = Self.allWesternSpecs
         let fm = FileManager.default
 
         for spec in allSpecs {
@@ -238,7 +332,7 @@ public final class ModelPackManager {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
         panel.prompt = "Выбрать папку"
-        panel.message = "Выберите папку с локальными GGUF моделями (Gemma 4 / Qwen 3.5)"
+        panel.message = "Выберите папку с локальными GGUF моделями (Gemma 4 / Ministral 3 / Granite 4.1 / Nomic)"
         if panel.runModal() == .OK, let url = panel.url {
             self.customModelsDirectory = url.path
         }
@@ -309,7 +403,7 @@ public final class ModelPackManager {
             task?.resume()
         } else {
             var req = URLRequest(url: next.downloadURL)
-            req.setValue("MarkovAgent/0.16.0 (macOS 27.3; arm64)", forHTTPHeaderField: "User-Agent")
+            req.setValue("MarkovAgent/0.16.1 (macOS 27.3; arm64)", forHTTPHeaderField: "User-Agent")
             let task = urlSession?.downloadTask(with: req)
             currentTask = task
             task?.resume()

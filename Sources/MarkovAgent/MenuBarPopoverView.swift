@@ -25,7 +25,7 @@ public struct MenuBarPopoverView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(L10n.tr(lang, ru: "Марков Агент", en: "Markov Agent"))
                                 .font(.system(size: 14, weight: .bold))
-                            Text("v0.16.0 · \(supervisor.hardware.chipName)")
+                            Text("v0.16.1 · \(supervisor.hardware.chipName)")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }

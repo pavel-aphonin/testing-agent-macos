@@ -56,9 +56,9 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
         case (.compactAI, .en):
             return "1 Multimodal Model (Gemma 4 E4B) · ~5.8 GB"
         case (.fullAI, .ru):
-            return "Полный конвейер 13 ролей · Gemma 4 + Qwen 3.5 MoE · ~28 ГБ"
+            return "Полный конвейер 13 ролей · Gemma 4 + Ministral 3 + Granite 4.1 · ~24 ГБ"
         case (.fullAI, .en):
-            return "Full 13-Role Pipeline · Gemma 4 + Qwen 3.5 MoE · ~28 GB"
+            return "Full 13-Role Pipeline · Gemma 4 + Ministral 3 + Granite 4.1 · ~24 GB"
         }
     }
 
@@ -73,9 +73,9 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
         case (.compactAI, .en):
             return "Downloadable on demand. Enables Hybrid & AI visual screen exploration on 16–24 GB Macs powered by Gemma 4 E4B on Apple Metal GPU."
         case (.fullAI, .ru):
-            return "Максимальная глубина автономного тестирования: полный мультиагентный конвейер из 13 ролей с визуальным анализом Gemma 4 и рассуждениями Qwen 3.5 35B-A3B MoE."
+            return "Максимальная глубина автономного тестирования: полный конвейер из 13 ролей на западных моделях (Google Gemma 4, Mistral Ministral 3 и Shieldstral, IBM Granite 4.1, Nomic Embed v2)."
         case (.fullAI, .en):
-            return "Maximum autonomous testing depth: full 13-role multi-agent pipeline combining Gemma 4 visual priors with Qwen 3.5 35B-A3B MoE reasoning."
+            return "Maximum autonomous testing depth: full 13-role pipeline powered exclusively by Western models (Google Gemma 4, Mistral Ministral 3 & Shieldstral, IBM Granite 4.1, Nomic Embed v2)."
         }
     }
 

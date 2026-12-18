@@ -71,7 +71,7 @@ enum MarkovAgentEntryPoint {
     static func main() {
         let args = CommandLine.arguments
         if args.contains("--version") {
-            print("MarkovAgent 0.16.0 (macOS arm64 Liquid Glass)")
+            print("MarkovAgent 0.16.1 (macOS arm64 Liquid Glass)")
             return
         }
         if args.contains("--smoke-test") {
@@ -81,7 +81,7 @@ enum MarkovAgentEntryPoint {
             let explorerEnv = EngineSupervisor.resolveExplorerEnvironment()
             let report: [String: Any] = [
                 "app": "MarkovAgent",
-                "version": "0.16.0",
+                "version": "0.16.1",
                 "os": hw.osVersionString,
                 "chip": hw.chipName,
                 "cpu_cores": hw.cpuCores,

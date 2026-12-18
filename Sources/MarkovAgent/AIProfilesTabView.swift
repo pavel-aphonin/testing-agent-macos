@@ -258,8 +258,8 @@ public struct AIProfilesTabView: View {
                         Text(
                             L10n.tr(
                                 lang,
-                                ru: "Агент запускается мгновенно и расходует менее 300 МБ ОЗУ. Пакеты Gemma 4 и Qwen 3.5 остаются полностью опциональными.",
-                                en: "Agent starts instantaneously using under 300 MB RAM. Gemma 4 and Qwen 3.5 packs remain strictly optional."
+                                ru: "Агент запускается мгновенно и расходует менее 300 МБ ОЗУ. Локальные пакеты западных моделей (Gemma 4, Ministral 3, Granite 4.1) остаются полностью опциональными.",
+                                en: "Agent starts instantaneously using under 300 MB RAM. Local Western model packs (Gemma 4, Ministral 3, Granite 4.1) remain strictly optional."
                             )
                         )
                         .font(.system(size: 11.5))

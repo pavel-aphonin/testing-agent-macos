@@ -185,7 +185,7 @@ public final class EngineSupervisor {
         appendLog(
             source: .system,
             level: .info,
-            message: "Марков Агент v0.16.0 инициализирован (\(hw.chipName), \(hw.totalMemoryGB) ГБ ОЗУ, \(hw.osVersionString))"
+            message: "Марков Агент v0.16.1 инициализирован (\(hw.chipName), \(hw.totalMemoryGB) ГБ ОЗУ, \(hw.osVersionString))"
         )
 
         startPeriodicHardwareMonitor()
@@ -336,7 +336,7 @@ public final class EngineSupervisor {
                 "android_avds_count": deviceDiscovery.androidAVDs.count,
                 "bus_mode": "memory"
             ],
-            "agent_version": "0.16.0"
+            "agent_version": "0.16.1"
         ]
         let bodyData = try? JSONSerialization.data(withJSONObject: payload)
 
@@ -346,7 +346,7 @@ public final class EngineSupervisor {
             req.httpMethod = "POST"
             req.timeoutInterval = 6.0
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue("MarkovAgent/0.16.0", forHTTPHeaderField: "User-Agent")
+            req.setValue("MarkovAgent/0.16.1", forHTTPHeaderField: "User-Agent")
             let tok = runnerToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !tok.isEmpty {
                 req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
