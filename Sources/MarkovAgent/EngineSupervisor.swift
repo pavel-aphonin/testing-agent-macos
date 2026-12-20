@@ -97,7 +97,7 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.3"
+    public static let appVersion = "0.16.4"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -1077,10 +1077,43 @@ public final class EngineSupervisor {
 
     private func startHeartbeatLoop() {
         heartbeatTask?.cancel()
+        let loopStartedAt = ContinuousClock.now
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                guard !Task.isCancelled, let self, self.isEngineRunning else { break }
+                guard let self, self.isEngineRunning else { break }
+
+                let isRemoteHTTPS = self.normalizedServerURL.lowercased().hasPrefix("https://")
+                    && !self.normalizedServerURL.contains("localhost")
+                    && !self.normalizedServerURL.contains("127.0.0.1")
+
+                // When the Python `explorer.mac_agent` child process is running, it already
+                // manages synchronized claim/heartbeat ticks + 5.5-minute cloud eco-sleep
+                // (so Neon Postgres on Vercel Free Tier scales to zero at $0/mo) and emits
+                // `heartbeat_ok` JSON events over stdout. Avoid sending duplicate 10s pings!
+                if let proc = self.agentProcess, proc.isRunning {
+                    try? await Task.sleep(for: .seconds(15))
+                    continue
+                }
+
+                let sleepSec: Int
+                if isRemoteHTTPS && self.activeRunId == nil {
+                    let idleElapsed = loopStartedAt.duration(to: ContinuousClock.now).components.seconds
+                    if idleElapsed < 90 {
+                        sleepSec = 15
+                    } else if idleElapsed < 240 {
+                        sleepSec = 60
+                    } else {
+                        sleepSec = 330
+                    }
+                } else {
+                    sleepSec = 10
+                }
+
+                try? await Task.sleep(for: .seconds(sleepSec))
+                guard !Task.isCancelled, self.isEngineRunning else { break }
+                if let proc = self.agentProcess, proc.isRunning {
+                    continue
+                }
                 let ok = await self.testHeartbeatConnection()
                 if ok && self.activeRunId == nil {
                     self.lifecycleState = .online
