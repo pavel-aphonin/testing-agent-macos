@@ -52,7 +52,7 @@ public struct MenuBarPopoverView: View {
             L10n.tr(lang, ru: "Защита памяти macOS", en: "Unified Memory Guardrail"),
             isPresented: $showMenuOOMWarning
         ) {
-            Button(L10n.tr(lang, ru: "Компактный ИИ", en: "Compact AI")) {
+            Button(L10n.tr(lang, ru: "Компактный AI", en: "Compact AI")) {
                 supervisor.selectedProfile = .compactAI
             }
             Button(L10n.tr(lang, ru: "Отмена", en: "Cancel"), role: .cancel) {}
@@ -285,7 +285,7 @@ public struct MenuBarPopoverView: View {
         let items: [(AgentProfile, String, String)] = [
             (.coreOnly, "Только ядро", "Core Only"),
             (.compactAI, "Компактный", "Compact"),
-            (.fullAI, "Полный ИИ", "Full AI")
+            (.fullAI, "Только AI", "AI Only")
         ]
 
         return HStack(spacing: 4) {

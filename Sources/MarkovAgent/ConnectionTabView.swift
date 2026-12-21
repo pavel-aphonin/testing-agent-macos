@@ -119,8 +119,8 @@ public struct ConnectionTabView: View {
                 title: L10n.tr(lang, ru: "Контур платформы", en: "Platform Environment"),
                 subtitle: L10n.tr(
                     lang,
-                    ru: "Облачный стенд Vercel или внутренний сервер банка",
-                    en: "Vercel Cloud deployment or internal enterprise server"
+                    ru: "Облако Markov Cloud или внутренний корпоративный сервер",
+                    en: "Markov Cloud deployment or internal enterprise server"
                 ),
                 showDivider: true
             ) {
@@ -138,7 +138,7 @@ public struct ConnectionTabView: View {
                 showDivider: true
             ) {
                 MarkovInsetFieldBox(
-                    "https://testing-agent-backend.vercel.app",
+                    "https://api.markovagent.app",
                     text: $supervisor.serverURL,
                     isMonospaced: true,
                     isReadOnly: isURLReadOnly,
@@ -313,7 +313,7 @@ public struct ConnectionTabView: View {
                 ) {
                     let webBase: String
                     if supervisor.selectedPreset == .vercelCloud {
-                        webBase = "https://testing-agent-frontend.vercel.app/runners"
+                        webBase = "https://app.markovagent.app/runners"
                     } else {
                         webBase = supervisor.normalizedServerURL.replacingOccurrences(of: ":8000", with: ":3000") + "/runners"
                     }

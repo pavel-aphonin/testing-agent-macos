@@ -168,10 +168,10 @@ private enum UISnapshotDumper {
 
         let sup = EngineSupervisor()
         sup.language = .ru
-        sup.workspaceName = "Альфа-Мобайл QA"
+        sup.workspaceName = "Марков QA"
         sup.runnerName = "MacBook Pro Павла"
         sup.selectedPreset = .vercelCloud
-        sup.serverURL = "https://testing-agent-backend.vercel.app"
+        sup.serverURL = "https://api.markovagent.app"
         sup.deviceDiscovery.iosSimulators = DeviceDiscovery.fetchSimulatorsSync().devices
         sup.deviceDiscovery.filteredProtectedCount = DeviceDiscovery.fetchSimulatorsSync().protectedCount
 

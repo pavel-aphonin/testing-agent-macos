@@ -12,7 +12,7 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Sendable {
 
     public var defaultURL: String? {
         switch self {
-        case .vercelCloud: return "https://testing-agent-backend.vercel.app"
+        case .vercelCloud: return "https://api.markovagent.app"
         case .localBench: return "http://127.0.0.1:8000"
         case .customEnterprise: return nil
         }
@@ -20,8 +20,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Sendable {
 
     public func title(_ lang: AppLanguage) -> String {
         switch (self, lang) {
-        case (.vercelCloud, .ru): return "Vercel Cloud"
-        case (.vercelCloud, .en): return "Vercel Cloud"
+        case (.vercelCloud, .ru): return "Markov Cloud"
+        case (.vercelCloud, .en): return "Markov Cloud"
         case (.localBench, .ru): return "Локальный"
         case (.localBench, .en): return "Local"
         case (.customEnterprise, .ru): return "Корпоративный"
@@ -31,7 +31,7 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .vercelCloud: return "testing-agent-backend.vercel.app"
+        case .vercelCloud: return "api.markovagent.app"
         case .localBench: return "127.0.0.1:8000"
         case .customEnterprise: return "Private Cloud / On-Prem"
         }
@@ -97,7 +97,7 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.6"
+    public static let appVersion = "0.16.7"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -201,7 +201,10 @@ public final class EngineSupervisor {
         if let savedPresetRaw = UserDefaults.standard.string(forKey: Self.presetKey),
            let savedPreset = ServerPreset(rawValue: savedPresetRaw) {
             self.selectedPreset = savedPreset
-        } else if initialURL.contains("testing-agent-backend.vercel.app") {
+            if savedPreset == .vercelCloud && initialURL.contains("testing-agent-backend.vercel.app") {
+                self.serverURL = "https://api.markovagent.app"
+            }
+        } else if initialURL.contains("markovagent.app") || initialURL.contains("artel-ai.dev") || initialURL.contains("testing-agent-backend.vercel.app") {
             self.selectedPreset = .vercelCloud
         } else if initialURL.contains("127.0.0.1:8000") || initialURL.contains("localhost:8000") {
             self.selectedPreset = .localBench
@@ -388,7 +391,7 @@ public final class EngineSupervisor {
 
         if let srv = param(["server", "backend", "url", "api"]) {
             self.serverURL = srv
-            if srv.contains("testing-agent-backend.vercel.app") {
+            if srv.contains("markovagent.app") || srv.contains("artel-ai.dev") || srv.contains("testing-agent-backend.vercel.app") {
                 self.selectedPreset = .vercelCloud
             } else if srv.contains("127.0.0.1:8000") || srv.contains("localhost:8000") {
                 self.selectedPreset = .localBench

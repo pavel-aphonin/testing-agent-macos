@@ -25,10 +25,10 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
         switch (self, lang) {
         case (.coreOnly, .ru): return "Только ядро"
         case (.coreOnly, .en): return "Core Only"
-        case (.compactAI, .ru): return "Компактный ИИ"
+        case (.compactAI, .ru): return "Компактный AI"
         case (.compactAI, .en): return "Compact AI"
-        case (.fullAI, .ru): return "Полный ИИ · 13 ролей"
-        case (.fullAI, .en): return "Full AI · 13 Roles"
+        case (.fullAI, .ru): return "Только AI · 13 ролей"
+        case (.fullAI, .en): return "AI Only · 13 Roles"
         }
     }
 
@@ -36,10 +36,10 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
         switch (self, lang) {
         case (.coreOnly, .ru): return "Только ядро"
         case (.coreOnly, .en): return "Core Only"
-        case (.compactAI, .ru): return "Компактный ИИ"
+        case (.compactAI, .ru): return "Компактный AI"
         case (.compactAI, .en): return "Compact AI"
-        case (.fullAI, .ru): return "Полный ИИ · 13 ролей"
-        case (.fullAI, .en): return "Full AI · 13 Roles"
+        case (.fullAI, .ru): return "Только AI · 13 ролей"
+        case (.fullAI, .en): return "AI Only · 13 Roles"
         }
     }
 
@@ -47,10 +47,10 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
         switch (self, lang) {
         case (.coreOnly, .ru): return "Только ядро · 16+ ГБ"
         case (.coreOnly, .en): return "Core Only · 16+ GB"
-        case (.compactAI, .ru): return "Компактный ИИ"
+        case (.compactAI, .ru): return "Компактный AI"
         case (.compactAI, .en): return "Compact AI"
-        case (.fullAI, .ru): return "Полный ИИ · 13 ролей"
-        case (.fullAI, .en): return "Full AI · 13 Roles"
+        case (.fullAI, .ru): return "Только AI · 13 ролей"
+        case (.fullAI, .en): return "AI Only · 13 Roles"
         }
     }
 

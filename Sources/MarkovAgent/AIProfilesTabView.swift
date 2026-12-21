@@ -43,12 +43,12 @@ public struct AIProfilesTabView: View {
         .alert(
             L10n.tr(
                 lang,
-                ru: "Недостаточно объединённой памяти для Полного ИИ",
-                en: "Unified Memory Guardrail for Full AI"
+                ru: "Недостаточно объединённой памяти для режима «Только AI»",
+                en: "Unified Memory Guardrail for AI Only Mode"
             ),
             isPresented: $showFullAIOOMGuardrail
         ) {
-            Button(L10n.tr(lang, ru: "Выбрать «Компактный ИИ»", en: "Choose 'Compact AI'")) {
+            Button(L10n.tr(lang, ru: "Выбрать «Компактный AI»", en: "Choose 'Compact AI'")) {
                 supervisor.selectedProfile = .compactAI
             }
             Button(L10n.tr(lang, ru: "Оставить «Только ядро»", en: "Keep 'Core Only'"), role: .cancel) {
@@ -237,7 +237,7 @@ public struct AIProfilesTabView: View {
 
             tierCard(
                 profile: .compactAI,
-                title: L10n.tr(lang, ru: "Компактный ИИ", en: "Compact AI"),
+                title: L10n.tr(lang, ru: "Компактный AI", en: "Compact AI"),
                 subtitle: mm.activeDownloadProfile == .compactAI
                     ? L10n.tr(lang, ru: "16–24 ГБ ОЗУ · Загрузка \(Int(mm.downloadProgress * 100))%", en: "16–24 GB · Downloading \(Int(mm.downloadProgress * 100))%")
                     : L10n.tr(lang, ru: "16–24 ГБ ОЗУ", en: "16–24 GB RAM"),
@@ -254,7 +254,7 @@ public struct AIProfilesTabView: View {
             let isLocked16 = hw.totalMemoryGB < 32 && supervisor.selectedProfile != .fullAI
             tierCard(
                 profile: .fullAI,
-                title: L10n.tr(lang, ru: "Полный ИИ · 13 ролей", en: "Full AI · 13 Roles"),
+                title: L10n.tr(lang, ru: "Только AI · 13 ролей", en: "AI Only · 13 Roles"),
                 subtitle: isLocked16
                     ? L10n.tr(lang, ru: "Защита ОЗУ · нужно ≥ 36 ГБ", en: "RAM Guardrail · ≥ 36 GB")
                     : L10n.tr(lang, ru: "36–96+ ГБ · Рекомендуется", en: "36–96+ GB · Recommended"),
