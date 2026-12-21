@@ -19,11 +19,13 @@ public enum MemoryPressureLevel: String, Sendable {
 }
 
 public struct HardwareSnapshot: Sendable {
+    public let macModelName: String
     public let chipName: String
     public let cpuCores: Int
     public let totalMemoryGB: Int
     public let usedMemoryGB: Double
     public let freeDiskSpaceGB: Double
+    public let totalDiskSpaceGB: Int
     public let memoryPressure: MemoryPressureLevel
     public let xcodeAvailable: Bool
     public let llamaServerPath: String?
@@ -31,6 +33,10 @@ public struct HardwareSnapshot: Sendable {
     public let simMirrorPath: String?
     public let simMirrorListening: Bool
     public let osVersionString: String
+
+    public var freeMemoryGB: Double {
+        max(0.0, Double(totalMemoryGB) - usedMemoryGB)
+    }
 
     public var recommendedProfile: AgentProfile {
         if totalMemoryGB >= 36 {
@@ -44,6 +50,41 @@ public struct HardwareSnapshot: Sendable {
 }
 
 public enum HardwareInspector {
+    private static let cachedMacModelName: String = {
+        // Read marketing model family from sysctl hw.model or localized host name without slow subprocesses
+        var size: Int = 0
+        var rawModel = ""
+        if sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 {
+            var buffer = [CChar](repeating: 0, count: size)
+            if sysctlbyname("hw.model", &buffer, &size, nil, 0) == 0 {
+                let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+                rawModel = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let lowerModel = rawModel.lowercased()
+        if lowerModel.contains("macbookpro") { return "MacBook Pro" }
+        if lowerModel.contains("macbookair") { return "MacBook Air" }
+        if lowerModel.contains("macmini") { return "Mac mini" }
+        if lowerModel.contains("imac") { return "iMac" }
+        if lowerModel.contains("macpro") { return "Mac Pro" }
+
+        let hostLower = (Host.current().localizedName ?? "").lowercased()
+        if hostLower.contains("air") { return "MacBook Air" }
+        if hostLower.contains("studio") { return "Mac Studio" }
+        if hostLower.contains("mini") { return "Mac mini" }
+        if hostLower.contains("imac") { return "iMac" }
+        if hostLower.contains("macbook") { return "MacBook Pro" }
+
+        // Apple Silicon Mac13,1 / Mac13,2 / Mac14,13 / Mac14,14 / Mac15,14 are Mac Studio; most high-RAM laptops are MacBook Pro
+        if ["mac13,1", "mac13,2", "mac14,13", "mac14,14", "mac15,14"].contains(lowerModel) {
+            return "Mac Studio"
+        }
+        if ["mac14,2", "mac14,15", "mac15,12", "mac15,13", "mac16,12", "mac16,13"].contains(lowerModel) {
+            return "MacBook Air"
+        }
+        return "MacBook Pro"
+    }()
+
     public static func readChipBrand() -> String {
         var size: Int = 0
         if sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 {
@@ -57,14 +98,20 @@ public enum HardwareInspector {
         return "Apple Silicon"
     }
 
-    public static func readFreeDiskSpaceGB() -> Double {
+    public static func readDiskSpaceGB() -> (freeGB: Double, totalGB: Int) {
         let home = NSHomeDirectory()
-        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: home),
-           let freeNumber = attrs[.systemFreeSize] as? NSNumber {
-            let freeBytes = freeNumber.doubleValue
-            return (freeBytes / 1_000_000_000.0 * 10.0).rounded() / 10.0
+        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: home) {
+            let freeBytes = (attrs[.systemFreeSize] as? NSNumber)?.doubleValue ?? 0.0
+            let totalBytes = (attrs[.systemSize] as? NSNumber)?.doubleValue ?? 0.0
+            let freeGB = (freeBytes / 1_000_000_000.0 * 10.0).rounded() / 10.0
+            let totalGB = Int((totalBytes / 1_000_000_000.0).rounded())
+            return (freeGB, totalGB)
         }
-        return 0.0
+        return (0.0, 0)
+    }
+
+    public static func readFreeDiskSpaceGB() -> Double {
+        readDiskSpaceGB().freeGB
     }
 
     public static func readMemoryStats() -> (totalGB: Int, usedGB: Double, pressure: MemoryPressureLevel) {
@@ -90,7 +137,7 @@ public enum HardwareInspector {
         let pageBytes = UInt64(pageSize)
         let usedPages = UInt64(vmStats.active_count) + UInt64(vmStats.wire_count) + UInt64(vmStats.compressor_page_count)
         let usedBytes = usedPages * pageBytes
-        let usedGB = (Double(usedBytes) / 1_073_741_824.0 * 10.0).rounded() / 10.0
+        let usedGB = (Double(usedBytes) / 1_073_741_824.0 * 100.0).rounded() / 100.0
 
         let ratio = Double(usedBytes) / Double(max(physicalBytes, 1))
         let pressure: MemoryPressureLevel
@@ -171,7 +218,7 @@ public enum HardwareInspector {
         let chip = readChipBrand()
         let cores = ProcessInfo.processInfo.activeProcessorCount
         let mem = readMemoryStats()
-        let freeDisk = readFreeDiskSpaceGB()
+        let disk = readDiskSpaceGB()
         let xcodeExists = FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun")
             && (FileManager.default.fileExists(atPath: "/Applications/Xcode.app")
                 || FileManager.default.fileExists(atPath: "/Library/Developer/CommandLineTools"))
@@ -183,11 +230,13 @@ public enum HardwareInspector {
         let osString = "macOS \(osVer.majorVersion).\(osVer.minorVersion)"
 
         return HardwareSnapshot(
+            macModelName: cachedMacModelName,
             chipName: chip,
             cpuCores: cores,
             totalMemoryGB: mem.totalGB,
             usedMemoryGB: mem.usedGB,
-            freeDiskSpaceGB: freeDisk,
+            freeDiskSpaceGB: disk.freeGB,
+            totalDiskSpaceGB: disk.totalGB,
             memoryPressure: mem.pressure,
             xcodeAvailable: xcodeExists,
             llamaServerPath: llamaPath,

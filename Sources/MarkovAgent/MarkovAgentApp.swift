@@ -48,10 +48,10 @@ private struct MarkovAppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appSettings) {
-            Button(L10n.tr(lang, ru: "Параметры Марков Агент…", en: "Markov Agent Settings…")) {
+            Button(L10n.tr(lang, ru: "Параметры…", en: "Settings…")) {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
-                supervisor.showSettingsSheet = true
+                supervisor.showInlineSettings = true
             }
             .keyboardShortcut(",", modifiers: .command)
 
@@ -93,24 +93,28 @@ private struct MarkovAppCommands: Commands {
 
             Button(ControlTab.connection.title(lang)) {
                 openWindow(id: "main")
+                supervisor.showInlineSettings = false
                 supervisor.selectedTab = .connection
             }
             .keyboardShortcut("1", modifiers: .command)
 
             Button(ControlTab.models.title(lang)) {
                 openWindow(id: "main")
+                supervisor.showInlineSettings = false
                 supervisor.selectedTab = .models
             }
             .keyboardShortcut("2", modifiers: .command)
 
             Button(ControlTab.devices.title(lang)) {
                 openWindow(id: "main")
+                supervisor.showInlineSettings = false
                 supervisor.selectedTab = .devices
             }
             .keyboardShortcut("3", modifiers: .command)
 
             Button(ControlTab.console.title(lang)) {
                 openWindow(id: "main")
+                supervisor.showInlineSettings = false
                 supervisor.selectedTab = .console
             }
             .keyboardShortcut("4", modifiers: .command)
@@ -138,11 +142,11 @@ public struct MarkovAgentSwiftUIApp: App {
         MenuBarExtra {
             MenuBarPopoverView(supervisor: supervisor)
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: supervisor.activeRunId != nil
-                      ? "bolt.horizontal.circle.fill"
-                      : (supervisor.isEngineRunning ? "waveform.circle.fill" : "m.circle.fill"))
-            }
+            Image(
+                systemName: supervisor.activeRunId != nil
+                    ? "bolt.fill"
+                    : "arrow.left.arrow.right"
+            )
             .accessibilityLabel(
                 L10n.tr(
                     supervisor.language,
@@ -167,7 +171,15 @@ private enum UISnapshotDumper {
         app.setActivationPolicy(.accessory)
 
         let sup = EngineSupervisor()
+        let savedToken = sup.runnerToken
+        let savedWorkspace = sup.workspaceName
+        let savedRunner = sup.runnerName
+        let savedPreset = sup.selectedPreset
+        let savedURL = sup.serverURL
+        let savedAppearance = sup.appearanceMode
+
         sup.language = .ru
+        sup.appearanceMode = .system
         sup.workspaceName = "Марков QA"
         sup.runnerName = "MacBook Pro Павла"
         sup.selectedPreset = .vercelCloud
@@ -179,27 +191,27 @@ private enum UISnapshotDumper {
             let appearance = NSAppearance(named: appearanceName)
             let isDark = (appearanceName == .darkAqua)
 
-            // Provide a realistic macOS Tahoe wallpaper backdrop strictly behind the transparent window during snapshot verification
+            // 1:1 Figma `Markov / Desktop` Aurora Wallpaper (`#DCE9FA` Light / `#0C1222` Dark)
             let composite = ZStack {
                 ZStack {
                     (isDark
-                        ? Color(red: 0.05, green: 0.06, blue: 0.09)
-                        : Color(red: 0.90, green: 0.94, blue: 0.99))
+                        ? Color(red: 0x0C / 255.0, green: 0x12 / 255.0, blue: 0x22 / 255.0)
+                        : Color(red: 0xDC / 255.0, green: 0xE9 / 255.0, blue: 0xFA / 255.0))
                     Circle()
-                        .fill(Color.blue.opacity(isDark ? 0.55 : 0.42))
-                        .frame(width: 460, height: 460)
-                        .blur(radius: 85)
-                        .offset(x: -260, y: -80)
-                    Circle()
-                        .fill(Color.purple.opacity(isDark ? 0.50 : 0.36))
-                        .frame(width: 480, height: 460)
+                        .fill(Color(red: 0.22, green: 0.65, blue: 0.98).opacity(isDark ? 0.45 : 0.48))
+                        .frame(width: 480, height: 480)
                         .blur(radius: 90)
-                        .offset(x: 240, y: -90)
+                        .offset(x: -260, y: -70)
                     Circle()
-                        .fill(Color(red: 0.93, green: 0.20, blue: 0.14).opacity(isDark ? 0.38 : 0.30))
+                        .fill(Color(red: 0.52, green: 0.48, blue: 0.97).opacity(isDark ? 0.42 : 0.40))
+                        .frame(width: 480, height: 460)
+                        .blur(radius: 95)
+                        .offset(x: 240, y: -80)
+                    Circle()
+                        .fill(Color(red: 0.96, green: 0.40, blue: 0.50).opacity(isDark ? 0.32 : 0.28))
                         .frame(width: 480, height: 360)
                         .blur(radius: 95)
-                        .offset(x: -40, y: 180)
+                        .offset(x: -20, y: 180)
                 }
 
                 view
@@ -234,47 +246,87 @@ private enum UISnapshotDumper {
             win.close()
         }
 
-        // 1. Screen 01: Paired Connection (Dark)
-        let savedToken = sup.runnerToken
-        sup.runnerToken = savedToken.isEmpty ? "mkv_live_demo9f41e1bb8a4c" : savedToken
-        sup.isEngineRunning = true
-        sup.lifecycleState = .online
-        sup.latencyMs = 14
-        sup.selectedTab = .connection
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "swiftui_01_connection_dark.png")
-
-        // 2. Screen 02: First-Run Unpaired (Light)
+        // 1. 1.01 First-Run Unpaired (Light)
         sup.runnerToken = ""
         sup.isEngineRunning = false
-        sup.lifecycleState = .offline
+        sup.acceptingTasks = false
+        sup.showInlineSettings = false
         sup.selectedTab = .connection
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "swiftui_02_onboarding_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_1_01_onboarding_light.png")
 
-        // 3. Screen 03: Mode & Models 96GB Full AI (Dark)
+        // 2. 2.01 Paired Connection (Light & Dark)
         sup.runnerToken = savedToken.isEmpty ? "mkv_live_demo9f41e1bb8a4c" : savedToken
         sup.isEngineRunning = true
+        sup.acceptingTasks = true
         sup.lifecycleState = .online
+        sup.latencyMs = 14
+        sup.liveMirrorEnabled = false
+        sup.selectedTab = .connection
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_2_01_connection_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0168_2_01_connection_dark.png")
+
+        // 3. 3.01 Mode & Models (Light)
         sup.selectedProfile = .fullAI
         sup.selectedTab = .models
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "swiftui_03_models_dark.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_3_01_models_light.png")
 
-        // 4. Screen 05: Simulators (Dark)
+        // 4. 4.01 Simulators (Light)
         sup.selectedTab = .devices
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "swiftui_05_simulators_dark.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_4_01_simulators_light.png")
 
-        // 5. Screen 06: Event Console (Dark)
-        sup.appendLog(source: .mirror, level: .success, message: "ScreenCaptureKit: окно iPhone 18 Pro · 60 кадров/с · задержка 14 мс")
-        sup.appendLog(source: .agent, level: .info, message: "Gemma 4 E4B · шаг 14/30: переход «Платежи» → «Между счетами» (418 мс)")
-        sup.appendLog(source: .llama, level: .info, message: "OmniParser v2 + Ministral 3 8B · цель «Между счетами» [186, 412] (282 мс)")
+        // 5. 5.01 Event Log (Light)
+        sup.clearLogs()
+        sup.appendLog(source: .agent, level: .info, message: "Начат тест «Перевод 1 000 ₽»")
+        sup.appendLog(source: .mirror, level: .info, message: "Подключено окно iPhone 18 Pro · 58 кадров/с")
+        sup.appendLog(source: .llama, level: .info, message: "Gemma 4 · шаг 14 · переход к платежам")
+        sup.appendLog(source: .agent, level: .warning, message: "Высокая задержка ответа · 1 220 мс")
+        sup.appendLog(source: .mirror, level: .error, message: "Не получен кадр · повтор через 2 с")
+        sup.appendLog(source: .mirror, level: .info, message: "Видеопоток восстановлен · 16 мс")
+        sup.appendLog(source: .llama, level: .info, message: "Шаг 15 · ввод суммы 1 000 ₽ · 450 мс")
+        sup.appendLog(source: .agent, level: .info, message: "Шаг 15 · проверка суммы завершена")
         sup.selectedTab = .console
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "swiftui_06_console_dark.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_5_01_eventlog_light.png")
 
-        // 6. Screen 07/08: MenuBarExtra Popover (Dark & Light)
-        renderWindow(MenuBarPopoverView(supervisor: sup).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)).padding(16), size: NSSize(width: 416, height: 500), appearanceName: .darkAqua, filename: "swiftui_07_popover_dark.png")
-        renderWindow(MenuBarPopoverView(supervisor: sup).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)).padding(16), size: NSSize(width: 416, height: 500), appearanceName: .aqua, filename: "swiftui_08_popover_light.png")
+        // 6. 6.01 & 6.07 MenuBarExtra Popover (Idle & Active Run)
+        renderWindow(
+            MenuBarPopoverView(supervisor: sup)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(MarkovPalette.edge, lineWidth: 1))
+                .padding(16),
+            size: NSSize(width: 416, height: 536),
+            appearanceName: .aqua,
+            filename: "v0168_6_01_popover_idle_light.png"
+        )
 
-        // Restore Keychain token untouched
+        sup.activeRunId = "run_demo_14"
+        sup.activeRunGoal = "Перевод 1 000 ₽ между счетами"
+        sup.activeSimulator = "iPhone 18 Pro"
+        sup.currentStep = 14
+        sup.totalEstimatedSteps = 30
+        sup.screensFound = 8
+        sup.liveMirrorEnabled = true
+        renderWindow(
+            MenuBarPopoverView(supervisor: sup)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(MarkovPalette.edge, lineWidth: 1))
+                .padding(16),
+            size: NSSize(width: 416, height: 548),
+            appearanceName: .aqua,
+            filename: "v0168_6_07_popover_run_light.png"
+        )
+        sup.activeRunId = nil
+
+        // 7. 7.01 Inline Settings (Light)
+        sup.showInlineSettings = true
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_7_01_settings_light.png")
+
+        // Restore persisted user defaults untouched
         sup.runnerToken = savedToken
+        sup.workspaceName = savedWorkspace
+        sup.runnerName = savedRunner
+        sup.selectedPreset = savedPreset
+        sup.serverURL = savedURL
+        sup.appearanceMode = savedAppearance
     }
 }
 
@@ -303,6 +355,7 @@ enum MarkovAgentEntryPoint {
                 "app": "MarkovAgent",
                 "version": EngineSupervisor.appVersion,
                 "os": hw.osVersionString,
+                "mac_model": hw.macModelName,
                 "chip": hw.chipName,
                 "cpu_cores": hw.cpuCores,
                 "ram_gb": hw.totalMemoryGB,

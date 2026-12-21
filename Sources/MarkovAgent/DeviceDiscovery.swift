@@ -114,10 +114,13 @@ public final class DeviceDiscovery {
 
         for (runtimeKey, entries) in devicesMap {
             guard runtimeKey.contains("iOS") else { continue }
-            let cleanRuntime = runtimeKey
+            var cleanRuntime = runtimeKey
                 .replacingOccurrences(of: "com.apple.CoreSimulator.SimRuntime.", with: "")
                 .replacingOccurrences(of: "iOS-", with: "iOS ")
                 .replacingOccurrences(of: "-", with: ".")
+            if let extraRange = cleanRuntime.range(of: "\\.(iPhone|iPad).*$", options: .regularExpression) {
+                cleanRuntime.removeSubrange(extraRange)
+            }
 
             for item in entries {
                 let isAvail = (item["isAvailable"] as? Bool) ?? true

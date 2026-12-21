@@ -3,9 +3,33 @@ import AppKit
 
 public struct AIProfilesTabView: View {
     @Bindable var supervisor: EngineSupervisor
-    @State private var showFullAIOOMGuardrail: Bool = false
-    @State private var showDeleteModelsConfirmation: Bool = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var activeModal: ModelsModal? = nil
+    @State private var pendingInstallProfile: AgentProfile? = nil
+
+    private enum ModelsModal: Identifiable {
+        case oomGuardrail
+        case deleteModelsConfirm
+        case inspectGroupFiles(DisplayModelGroup)
+        case cancelDownloadConfirm
+
+        var id: String {
+            switch self {
+            case .oomGuardrail: return "oomGuardrail"
+            case .deleteModelsConfirm: return "deleteModelsConfirm"
+            case .inspectGroupFiles(let g): return "inspect_\(g.id)"
+            case .cancelDownloadConfirm: return "cancelDownloadConfirm"
+            }
+        }
+    }
+
+    fileprivate struct DisplayModelGroup: Identifiable {
+        let id: String
+        let title: String
+        let sizeRU: String
+        let sizeEN: String
+        let specs: [ModelFileSpec]
+        let targetProfile: AgentProfile
+    }
 
     public init(supervisor: EngineSupervisor) {
         self.supervisor = supervisor
@@ -15,356 +39,329 @@ public struct AIProfilesTabView: View {
     private var hw: HardwareSnapshot { supervisor.hardware }
     private var mm: ModelPackManager { supervisor.modelManager }
 
-    private var installedGBString: String {
-        let bytes = mm.installedTotalBytes
-        if bytes <= 0 { return "0" }
-        return String(format: "%.1f", Double(bytes) / 1_000_000_000.0)
+    private var installedGBDouble: Double {
+        Double(mm.installedTotalBytes) / 1_000_000_000.0
+    }
+
+    private var installedGBFormatted: String {
+        let gb = installedGBDouble
+        if gb <= 0.04 { return "0" }
+        return L10n.formatDecimal(gb, decimals: 1, lang: lang)
+    }
+
+    private var canonicalGroups: [DisplayModelGroup] {
+        [
+            DisplayModelGroup(
+                id: "gemma4",
+                title: "Gemma 4 E4B + E2B Vision",
+                sizeRU: "10,4 ГБ · 4 файла",
+                sizeEN: "10.4 GB · 4 files",
+                specs: [
+                    ModelPackManager.gemmaWeights,
+                    ModelPackManager.gemmaMMProj,
+                    ModelPackManager.gemma2BWeights,
+                    ModelPackManager.gemma2BMMProj
+                ],
+                targetProfile: .compactAI
+            ),
+            DisplayModelGroup(
+                id: "ministral3",
+                title: "Ministral 3 8B + 3B Vision",
+                sizeRU: "9 ГБ · 4 файла",
+                sizeEN: "9 GB · 4 files",
+                specs: [
+                    ModelPackManager.ministral8BWeights,
+                    ModelPackManager.ministral8BMMProj,
+                    ModelPackManager.ministral3BWeights,
+                    ModelPackManager.ministral3BMMProj
+                ],
+                targetProfile: .fullAI
+            ),
+            DisplayModelGroup(
+                id: "shield_granite",
+                title: "Shieldstral 1.0 + Granite 4.1",
+                sizeRU: "4,2 ГБ · 2 файла",
+                sizeEN: "4.2 GB · 2 files",
+                specs: [
+                    ModelPackManager.shieldstralWeights,
+                    ModelPackManager.graniteWeights
+                ],
+                targetProfile: .fullAI
+            ),
+            DisplayModelGroup(
+                id: "nomic",
+                title: "Nomic Embed Text v2 MoE",
+                sizeRU: "0,5 ГБ · 1 файл",
+                sizeEN: "0.5 GB · 1 file",
+                specs: [ModelPackManager.nomicEmbedWeights],
+                targetProfile: .fullAI
+            )
+        ]
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // 1. RAM & SSD Segmented Gauge Card (`r=12`, exact Screen 03 & 04 match)
-                ramAndSSDGaugeCard
+        ZStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    // 1. Mac Memory & SSD Bar Card (`3.01`)
+                    memoryResourceCard
 
-                // 2. 3-Column Hardware Tier Selector (`r=12`, exact Screen 03 & 04 match)
-                threeColumnTierGrid
+                    // 2. 3-Column Mode Cards (`3.01` / `3.02`, 147pt height)
+                    threeColumnModeSelector
 
-                // 3. Active Download Flow Card (Screen 04) OR 4-Group Local Western Models Card (Screen 03)
-                if mm.activeDownloadProfile != nil {
-                    activeDownloadCard
+                    // 3. Active Download Card (`3.08`) OR Install Prompt Card (`3.07`) OR Local Models List (`3.01`)
+                    if mm.activeDownloadProfile != nil {
+                        activeDownloadProgressCard
+                    } else if let pending = pendingInstallProfile, !mm.isPackReady(pending) {
+                        installPackagePromptCard(for: pending)
+                    }
+
+                    localModelsSection
                 }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 18)
+            }
 
-                localModelsSection
+            if let modal = activeModal {
+                modalView(for: modal)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 18)
-        }
-        .alert(
-            L10n.tr(
-                lang,
-                ru: "Недостаточно объединённой памяти для режима «Только AI»",
-                en: "Unified Memory Guardrail for AI Only Mode"
-            ),
-            isPresented: $showFullAIOOMGuardrail
-        ) {
-            Button(L10n.tr(lang, ru: "Выбрать «Компактный AI»", en: "Choose 'Compact AI'")) {
-                supervisor.selectedProfile = .compactAI
-            }
-            Button(L10n.tr(lang, ru: "Оставить «Только ядро»", en: "Keep 'Core Only'"), role: .cancel) {
-                supervisor.selectedProfile = .coreOnly
-            }
-            Button(L10n.tr(lang, ru: "Всё равно включить (36+ ГБ)", en: "Enable Anyway (36+ GB)"), role: .destructive) {
-                supervisor.selectedProfile = .fullAI
-            }
-        } message: {
-            Text(
-                L10n.tr(
-                    lang,
-                    ru: "На этом Mac установлено \(hw.totalMemoryGB) ГБ ОЗУ. Полный конвейер из 11 моделей рассчитан на 36+ ГБ и заблокирован по умолчанию для защиты macOS от перегрузки.",
-                    en: "This Mac has \(hw.totalMemoryGB) GB RAM. The 11-model pipeline requires 36+ GB and is locked by default to protect macOS from memory pressure."
-                )
-            )
-        }
-        .alert(
-            L10n.tr(lang, ru: "Очистить скачанные модели?", en: "Clean Downloaded Models?"),
-            isPresented: $showDeleteModelsConfirmation
-        ) {
-            Button(L10n.tr(lang, ru: "Очистить кэш моделей", en: "Delete Downloaded Models"), role: .destructive) {
-                let res = mm.deleteManagedDownloadedModels()
-                supervisor.appendLog(
-                    source: .llama,
-                    level: .info,
-                    message: "Очищена папка управляемых моделей: удалено файлов \(res.deletedCount)"
-                )
-            }
-            Button(L10n.tr(lang, ru: "Отмена", en: "Cancel"), role: .cancel) {}
-        } message: {
-            Text(
-                L10n.tr(
-                    lang,
-                    ru: "Будут удалены только файлы .gguf, загруженные приложением в ~/Library/Application Support/Markov/models. Внешние папки моделей не затрагиваются.",
-                    en: "Only .gguf files downloaded into ~/Library/Application Support/Markov/models will be removed. External model folders are never touched."
-                )
-            )
         }
     }
 
-    // MARK: - 1. RAM & SSD Gauge Card (1:1 Figma Screen 03 / 04)
+    // MARK: - 1. Memory Resource Card (`3.01` `Память Mac · 96 ГБ`)
 
-    private var ramAndSSDGaugeCard: some View {
+    private var memoryResourceCard: some View {
         let totalMem = max(Double(hw.totalMemoryGB), 1.0)
-        let metalBufferGB: Double = {
+        let modelsMemGB: Double = {
             switch supervisor.selectedProfile {
             case .coreOnly: return 0.0
             case .compactAI: return mm.isPackReady(.compactAI) ? 6.4 : 0.0
             case .fullAI: return mm.isPackReady(.fullAI) ? 18.4 : 0.0
             }
         }()
-        let coreGB: Double = 0.28
-        let sysGB = max(hw.usedMemoryGB - metalBufferGB - coreGB, 4.0)
+        let coreMemGB: Double = 0.28
+        let sysMemGB = max(hw.usedMemoryGB - modelsMemGB - coreMemGB, 4.0)
+        let freeMemGB = max(0.0, totalMem - (sysMemGB + modelsMemGB + coreMemGB))
 
-        let sysRatio = min(sysGB / totalMem, 0.72)
-        let metalRatio = min(metalBufferGB / totalMem, max(0.0, 0.92 - sysRatio))
-        let coreRatio = max(0.025, min(coreGB / totalMem, 0.08))
+        let sysRatio = min(sysMemGB / totalMem, 0.74)
+        let modelsRatio = min(modelsMemGB / totalMem, max(0.0, 0.93 - sysRatio))
+        let coreRatio = max(0.008, min(coreMemGB / totalMem, 0.05))
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                Text(
-                    L10n.tr(
-                        lang,
-                        ru: "Память \(hw.chipName): \(hw.totalMemoryGB) ГБ ОЗУ",
-                        en: "\(hw.chipName) Memory: \(hw.totalMemoryGB) GB RAM"
+        return MarkovCardSurface(horizontalPadding: 16, verticalPadding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(
+                        L10n.tr(
+                            lang,
+                            ru: "Память Mac · \(hw.totalMemoryGB) ГБ",
+                            en: "Mac Memory · \(hw.totalMemoryGB) GB"
+                        )
                     )
-                )
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(MarkovPalette.ink)
 
-                Spacer()
+                    Spacer()
 
-                Text(
-                    L10n.tr(
-                        lang,
-                        ru: "Диск SSD: свободно \(Int(hw.freeDiskSpaceGB)) ГБ · модели занимают \(installedGBString) ГБ",
-                        en: "SSD: \(Int(hw.freeDiskSpaceGB)) GB free · models use \(installedGBString) GB"
+                    Text(
+                        L10n.tr(
+                            lang,
+                            ru: "Свободно \(L10n.formatDecimal(freeMemGB, decimals: 2, lang: .ru)) ГБ    ·    SSD \(Int(hw.freeDiskSpaceGB)) ГБ",
+                            en: "Free \(L10n.formatDecimal(freeMemGB, decimals: 2, lang: .en)) GB    ·    SSD \(Int(hw.freeDiskSpaceGB)) GB"
+                        )
                     )
-                )
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(hw.totalMemoryGB < 32 ? MarkovPalette.successText : .secondary)
-            }
-
-            // Multi-segment 8pt memory track
-            GeometryReader { geo in
-                let w = max(geo.size.width, 20)
-                HStack(spacing: 2) {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.55))
-                        .frame(width: max(16, w * sysRatio), height: 8)
-
-                    if metalBufferGB > 0 {
-                        Rectangle()
-                            .fill(MarkovPalette.indigoFill)
-                            .frame(width: max(14, w * metalRatio), height: 8)
-                    }
-
-                    Rectangle()
-                        .fill(MarkovPalette.blueFill)
-                        .frame(width: max(10, w * coreRatio), height: 8)
-
-                    Spacer(minLength: 0)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(MarkovPalette.sub)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(MarkovPalette.badgeNeutralFill)
-                .clipShape(Capsule())
-            }
-            .frame(height: 8)
 
-            // 3-Dot Legend Row
-            HStack(spacing: 16) {
-                legendDotItem(
-                    color: Color.secondary.opacity(0.65),
-                    text: L10n.tr(
-                        lang,
-                        ru: "macOS и Xcode · \(String(format: "%.1f", sysGB)) ГБ ОЗУ",
-                        en: "macOS & Xcode · \(String(format: "%.1f", sysGB)) GB RAM"
-                    )
-                )
+                // Continuous `9pt` pill progress track (`mac/track`)
+                GeometryReader { geo in
+                    let w = max(geo.size.width, 20)
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(MarkovPalette.sysMem)
+                            .frame(width: max(12, w * sysRatio), height: 9)
 
-                if metalBufferGB > 0 {
-                    legendDotItem(
-                        color: MarkovPalette.indigoFill,
+                        if modelsMemGB > 0 {
+                            Rectangle()
+                                .fill(MarkovPalette.violet)
+                                .frame(width: max(10, w * modelsRatio), height: 9)
+                        }
+
+                        Rectangle()
+                            .fill(MarkovPalette.accent)
+                            .frame(width: max(4, w * coreRatio), height: 9)
+
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(MarkovPalette.track)
+                    .clipShape(Capsule())
+                }
+                .frame(height: 9)
+
+                // Spaced 3-Dot Legend
+                HStack(spacing: 8) {
+                    legendItem(
+                        color: MarkovPalette.sysMem,
                         text: L10n.tr(
                             lang,
-                            ru: "Буфер активных моделей Metal · \(String(format: "%.1f", metalBufferGB)) ГБ ОЗУ",
-                            en: "Active Metal models · \(String(format: "%.1f", metalBufferGB)) GB RAM"
+                            ru: "Система и Xcode  \(L10n.formatDecimal(sysMemGB, decimals: 1, lang: .ru)) ГБ",
+                            en: "System & Xcode  \(L10n.formatDecimal(sysMemGB, decimals: 1, lang: .en)) GB"
+                        )
+                    )
+
+                    Spacer(minLength: 8)
+
+                    legendItem(
+                        color: MarkovPalette.violet,
+                        text: L10n.tr(
+                            lang,
+                            ru: "Модели  \(modelsMemGB == 0 ? "0" : L10n.formatDecimal(modelsMemGB, decimals: 1, lang: .ru)) ГБ",
+                            en: "Models  \(modelsMemGB == 0 ? "0" : L10n.formatDecimal(modelsMemGB, decimals: 1, lang: .en)) GB"
+                        )
+                    )
+
+                    Spacer(minLength: 8)
+
+                    legendItem(
+                        color: MarkovPalette.accent,
+                        text: L10n.tr(
+                            lang,
+                            ru: "Ядро  0,28 ГБ",
+                            en: "Core  0.28 GB"
                         )
                     )
                 }
-
-                legendDotItem(
-                    color: MarkovPalette.blueFill,
-                    text: L10n.tr(
-                        lang,
-                        ru: "Ядро агента · 0.28 ГБ ОЗУ",
-                        en: "Agent Core · 0.28 GB RAM"
-                    )
-                )
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(
-            reduceTransparency ? Color(nsColor: .controlBackgroundColor) : MarkovPalette.groupedCardFill,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MarkovPalette.cardBorder, lineWidth: 0.75)
-        )
     }
 
-    private func legendDotItem(color: Color, text: String) -> some View {
-        HStack(spacing: 6) {
+    private func legendItem(color: Color, text: String) -> some View {
+        HStack(spacing: 7) {
             Circle()
                 .fill(color)
-                .frame(width: 7, height: 7)
+                .frame(width: 8, height: 8)
             Text(text)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12))
+                .foregroundStyle(MarkovPalette.sub)
                 .lineLimit(1)
         }
     }
 
-    // MARK: - 2. 3-Column Tier Grid (1:1 Figma Screen 03 & 04)
+    // MARK: - 2. 3-Column Mode Selector (`147pt` height, `r=12`, 1:1 Figma `3.01` & `3.08`)
 
-    private var threeColumnTierGrid: some View {
-        HStack(spacing: 10) {
-            tierCard(
+    private var threeColumnModeSelector: some View {
+        let isLockedOOM = hw.totalMemoryGB < 32 && supervisor.selectedProfile != .fullAI
+
+        return HStack(spacing: 10) {
+            modeCard(
                 profile: .coreOnly,
-                title: L10n.tr(lang, ru: "Только ядро", en: "Core Only"),
-                subtitle: supervisor.selectedProfile == .coreOnly
-                    ? L10n.tr(lang, ru: "От 16 ГБ ОЗУ · Активен", en: "16+ GB RAM · Active")
-                    : L10n.tr(lang, ru: "От 16 ГБ ОЗУ", en: "16+ GB RAM"),
-                bodyText: L10n.tr(
-                    lang,
-                    ru: "Быстрый алгоритмический движок и автосценарии без нейросетей.",
-                    en: "Fast algorithmic engine and automated scenarios with zero neural nets."
-                ),
-                footerText: L10n.tr(lang, ru: "0 ГБ на SSD · < 300 МБ ОЗУ", en: "0 GB on SSD · < 300 MB RAM"),
-                useIndigoAccent: false,
                 isLockedOOM: false
             )
 
-            tierCard(
+            modeCard(
                 profile: .compactAI,
-                title: L10n.tr(lang, ru: "Компактный AI", en: "Compact AI"),
-                subtitle: mm.activeDownloadProfile == .compactAI
-                    ? L10n.tr(lang, ru: "16–24 ГБ ОЗУ · Загрузка \(Int(mm.downloadProgress * 100))%", en: "16–24 GB · Downloading \(Int(mm.downloadProgress * 100))%")
-                    : L10n.tr(lang, ru: "16–24 ГБ ОЗУ", en: "16–24 GB RAM"),
-                bodyText: L10n.tr(
-                    lang,
-                    ru: "Одна мультимодальная модель Google Gemma 4 на Metal GPU.",
-                    en: "Single multimodal Google Gemma 4 model on Apple Metal GPU."
-                ),
-                footerText: L10n.tr(lang, ru: "6.1 ГБ на SSD · ~6.8 ГБ ОЗУ", en: "6.1 GB on SSD · ~6.8 GB RAM"),
-                useIndigoAccent: false,
                 isLockedOOM: false
             )
 
-            let isLocked16 = hw.totalMemoryGB < 32 && supervisor.selectedProfile != .fullAI
-            tierCard(
+            modeCard(
                 profile: .fullAI,
-                title: L10n.tr(lang, ru: "Только AI · 13 ролей", en: "AI Only · 13 Roles"),
-                subtitle: isLocked16
-                    ? L10n.tr(lang, ru: "Защита ОЗУ · нужно ≥ 36 ГБ", en: "RAM Guardrail · ≥ 36 GB")
-                    : L10n.tr(lang, ru: "36–96+ ГБ · Рекомендуется", en: "36–96+ GB · Recommended"),
-                bodyText: isLocked16
-                    ? L10n.tr(
-                        lang,
-                        ru: "Заблокировано на \(hw.totalMemoryGB) ГБ для защиты macOS от перегрузки.",
-                        en: "Locked on \(hw.totalMemoryGB) GB to protect macOS from memory pressure."
-                    )
-                    : L10n.tr(
-                        lang,
-                        ru: "Полный конвейер 13 ролей в памяти для глубокого тестирования.",
-                        en: "Complete 13-role pipeline in unified memory for deep exploration."
-                    ),
-                footerText: L10n.tr(lang, ru: "24.1 ГБ на SSD · 11 моделей", en: "24.1 GB on SSD · 11 models"),
-                useIndigoAccent: true,
-                isLockedOOM: isLocked16
+                isLockedOOM: isLockedOOM
             )
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func tierCard(
-        profile: AgentProfile,
-        title: String,
-        subtitle: String,
-        bodyText: String,
-        footerText: String,
-        useIndigoAccent: Bool,
-        isLockedOOM: Bool
-    ) -> some View {
+    private func modeCard(profile: AgentProfile, isLockedOOM: Bool) -> some View {
         let isSelected = (supervisor.selectedProfile == profile)
-        let accentText = useIndigoAccent ? MarkovPalette.indigo : MarkovPalette.blueText
-        let accentFill = useIndigoAccent ? MarkovPalette.indigoFill : MarkovPalette.blueFill
-        let accentTint = useIndigoAccent ? MarkovPalette.indigoTint : MarkovPalette.blueTint
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+
+        let tierSubtitle: String = {
+            if isLockedOOM {
+                return L10n.tr(lang, ru: "От 36 ГБ · Недоступен", en: "From 36 GB · Locked")
+            }
+            if isSelected {
+                return "\(profile.ramTierSubtitle(lang)) · \(L10n.tr(lang, ru: "Активен", en: "Active"))"
+            }
+            return profile.ramTierSubtitle(lang)
+        }()
 
         return Button {
             if isLockedOOM {
-                showFullAIOOMGuardrail = true
+                activeModal = .oomGuardrail
+            } else if profile != .coreOnly && !mm.isPackReady(profile) {
+                pendingInstallProfile = profile
             } else {
-                withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.86)) {
+                pendingInstallProfile = nil
+                withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.86)) {
                     supervisor.selectedProfile = profile
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(profile.title(lang))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MarkovPalette.ink)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
                     if isLockedOOM {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(MarkovPalette.amber)
+                        Image(systemName: "lock")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(MarkovPalette.gold)
                     } else if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(accentText)
+                        Text("✓")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(MarkovPalette.blue)
+                            .padding(.horizontal, 10)
+                            .frame(height: 20)
+                            .background(MarkovPalette.active, in: Capsule())
                     } else {
-                        Image(systemName: "circle")
-                            .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(.tertiary)
+                        Circle()
+                            .strokeBorder(MarkovPalette.sub.opacity(0.85), lineWidth: 1.5)
+                            .frame(width: 16, height: 16)
                     }
                 }
+                .frame(height: 20)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(subtitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(
-                            isLockedOOM
-                                ? MarkovPalette.amber
-                                : (isSelected ? accentText : .secondary)
-                        )
-                        .lineLimit(1)
+                Text(tierSubtitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        isLockedOOM
+                            ? MarkovPalette.gold
+                            : (isSelected ? MarkovPalette.blue : MarkovPalette.sub)
+                    )
+                    .lineLimit(1)
 
-                    Text(bodyText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .lineLimit(3)
-                }
+                Text(profile.detailDescription(lang))
+                    .font(.system(size: 12))
+                    .foregroundStyle(MarkovPalette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(3)
 
                 Spacer(minLength: 4)
 
-                Text(footerText)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.primary)
+                Text(profile.badgeText(lang))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(MarkovPalette.ink)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 13)
             .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+            .frame(maxWidth: .infinity)
+            .frame(height: 147, alignment: .topLeading)
             .background {
                 if isSelected {
-                    shape.fill(accentTint)
-                } else if reduceTransparency {
-                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                    shape.fill(MarkovPalette.active)
                 } else {
-                    shape.fill(MarkovPalette.groupedCardFill)
+                    shape.fill(MarkovPalette.card)
                 }
             }
             .overlay(
                 shape.strokeBorder(
-                    isSelected ? accentFill : MarkovPalette.cardBorder,
-                    lineWidth: isSelected ? 1.5 : 0.75
+                    isSelected ? MarkovPalette.accent : MarkovPalette.line,
+                    lineWidth: isSelected ? 1.6 : 1.0
                 )
             )
             .contentShape(shape)
@@ -375,232 +372,401 @@ public struct AIProfilesTabView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    // MARK: - 3. Active Resumable Download Flow Card (1:1 Figma Screen 04)
+    // MARK: - 3A. Install Package Card (`3.07 Установка пакета`)
 
-    private var activeDownloadCard: some View {
-        let pct = Int(mm.downloadProgress * 100)
-        let dlGB = String(format: "%.1f", Double(mm.downloadedBytes) / 1_000_000_000.0)
-        let totGB = String(format: "%.1f", Double(max(mm.totalBytes, 1)) / 1_000_000_000.0)
-        let speedStr = String(format: "%.1f", mm.downloadSpeedMBps)
+    private func installPackagePromptCard(for profile: AgentProfile) -> some View {
+        let neededGB = (profile == .compactAI) ? "6,1" : "24,1"
+        let neededGBEN = (profile == .compactAI) ? "6.1" : "24.1"
 
-        return MarkovGroupedSection(
-            overline: L10n.tr(
-                lang,
-                ru: "ЗАГРУЗКА ОПЦИОНАЛЬНОГО ПАКЕТА «\(mm.activeDownloadProfile?.shortTitle(.ru).uppercased() ?? "ИИ")»",
-                en: "DOWNLOADING OPTIONAL AI PACKAGE"
-            )
-        ) {
+        return MarkovCardSurface(horizontalPadding: 16, verticalPadding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(mm.currentDownloadingFile ?? "gemma-4-E4B-it-Q4_K_M.gguf")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Установить режим «\(profile.title(.ru))»",
+                                en: "Install “\(profile.title(.en))” mode"
+                            )
+                        )
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MarkovPalette.ink)
+
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Нужно \(neededGB) ГБ на SSD · доступно \(Int(hw.freeDiskSpaceGB)) ГБ",
+                                en: "Requires \(neededGBEN) GB on SSD · \(Int(hw.freeDiskSpaceGB)) GB available"
+                            )
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                    }
+
+                    Spacer()
+
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Скачать", en: "Download"),
+                        role: .primary
+                    ) {
+                        mm.startOrResumeDownload(for: profile)
+                    }
+                }
+
+                MarkovHairlineDivider()
+
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "Агент работает в режиме «\(supervisor.selectedProfile.title(.ru))». Новый режим включится после загрузки.",
+                        en: "Agent continues running in “\(supervisor.selectedProfile.title(.en))” mode while downloading."
+                    )
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(MarkovPalette.sub)
+            }
+        }
+    }
+
+    // MARK: - 3B. Active Download Progress Card (`3.08 Загрузка 62 %`)
+
+    private var activeDownloadProgressCard: some View {
+        let pct = Int(mm.downloadProgress * 100)
+        let dlGB = L10n.formatDecimal(Double(mm.downloadedBytes) / 1_000_000_000.0, decimals: 1, lang: lang)
+        let totGB = L10n.formatDecimal(Double(max(mm.totalBytes, 1)) / 1_000_000_000.0, decimals: 1, lang: lang)
+        let speedStr = L10n.formatDecimal(mm.downloadSpeedMBps, decimals: 1, lang: lang)
+
+        return MarkovCardSurface(horizontalPadding: 16, verticalPadding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Загружаем \(mm.currentDownloadingFile ?? "Gemma 4")",
+                                en: "Downloading \(mm.currentDownloadingFile ?? "Gemma 4")"
+                            )
+                        )
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MarkovPalette.ink)
 
                         Text(
                             mm.isPaused
-                                ? L10n.tr(lang, ru: "На паузе · загружено \(dlGB) из \(totGB) ГБ (\(pct)%)", en: "Paused · \(dlGB) of \(totGB) GB (\(pct)%)")
-                                : L10n.tr(lang, ru: "Загружено \(dlGB) из \(totGB) ГБ (\(pct)%) · \(speedStr) МБ/с", en: "Downloaded \(dlGB) of \(totGB) GB (\(pct)%) · \(speedStr) MB/s")
+                                ? L10n.tr(
+                                    lang,
+                                    ru: "\(dlGB) из \(totGB) ГБ · \(pct) %  ·  на паузе",
+                                    en: "\(dlGB) of \(totGB) GB · \(pct)%  ·  paused"
+                                )
+                                : L10n.tr(
+                                    lang,
+                                    ru: "\(dlGB) из \(totGB) ГБ · \(pct) %  ·  \(speedStr) МБ/с",
+                                    en: "\(dlGB) of \(totGB) GB · \(pct)%  ·  \(speedStr) MB/s"
+                                )
                         )
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(MarkovPalette.blueText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: 8) {
-                        MarkovCapsuleButton(
-                            mm.isPaused
-                                ? L10n.tr(lang, ru: "Продолжить", en: "Resume")
-                                : L10n.tr(lang, ru: "Пауза", en: "Pause"),
-                            role: .regular
-                        ) {
-                            if mm.isPaused, let prof = mm.activeDownloadProfile {
-                                mm.startOrResumeDownload(for: prof)
-                            } else {
-                                mm.pauseDownload()
-                            }
-                        }
+                    Spacer()
 
-                        MarkovCapsuleButton(
-                            L10n.tr(lang, ru: "Отмена", en: "Cancel"),
-                            role: .subtleDanger
-                        ) {
-                            mm.cancelDownload()
+                    MarkovCapsuleButton(
+                        mm.isPaused
+                            ? L10n.tr(lang, ru: "Продолжить", en: "Resume")
+                            : L10n.tr(lang, ru: "Пауза", en: "Pause"),
+                        role: .primary
+                    ) {
+                        if mm.isPaused, let prof = mm.activeDownloadProfile {
+                            mm.startOrResumeDownload(for: prof)
+                        } else {
+                            mm.pauseDownload()
                         }
+                    }
+
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Отмена…", en: "Cancel…"),
+                        role: .secondary
+                    ) {
+                        activeModal = .cancelDownloadConfirm
                     }
                 }
 
                 GeometryReader { geo in
                     let w = max(geo.size.width, 20)
                     ZStack(alignment: .leading) {
-                        Capsule().fill(MarkovPalette.badgeNeutralFill)
+                        Capsule().fill(MarkovPalette.track)
                         Capsule()
-                            .fill(MarkovPalette.blueFill)
+                            .fill(MarkovPalette.accent)
                             .frame(width: max(12, w * mm.downloadProgress))
                     }
                 }
-                .frame(height: 8)
+                .frame(height: 7)
+
+                MarkovHairlineDivider()
 
                 Text(
                     L10n.tr(
                         lang,
-                        ru: "Во время скачивания режим «Только ядро» продолжает работать без ограничений. При обрыве связи закачка продолжится с того же места.",
-                        en: "Core Only mode remains fully operational while downloading. Interrupted downloads resume automatically."
+                        ru: "Агент работает в режиме «\(supervisor.selectedProfile.title(.ru))». Новый режим включится после вашего подтверждения.",
+                        en: "Agent continues in “\(supervisor.selectedProfile.title(.en))” mode until download completes."
                     )
                 )
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12))
+                .foregroundStyle(MarkovPalette.sub)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
         }
     }
 
-    // MARK: - 4. Local Western Models Card (1:1 Figma Screen 03)
-
-    private struct DisplayModelRow: Identifiable {
-        let id: String
-        let titleRU: String
-        let titleEN: String
-        let subRU: String
-        let subEN: String
-        let specs: [ModelFileSpec]
-        let downloadTargetProfile: AgentProfile
-    }
-
-    private var canonicalFourRows: [DisplayModelRow] {
-        [
-            DisplayModelRow(
-                id: "gemma4",
-                titleRU: "Google Gemma 4 E4B + E2B Vision (4 файла)",
-                titleEN: "Google Gemma 4 E4B + E2B Vision (4 files)",
-                subRU: "Планирование шагов, оценка результата и рефлексия · 10.4 ГБ на SSD",
-                subEN: "Step planning, reward critic & reflection · 10.4 GB on SSD",
-                specs: [ModelPackManager.gemmaWeights, ModelPackManager.gemmaMMProj, ModelPackManager.gemma2BWeights, ModelPackManager.gemma2BMMProj],
-                downloadTargetProfile: .compactAI
-            ),
-            DisplayModelRow(
-                id: "ministral3",
-                titleRU: "Mistral Ministral 3 8B + 3B Vision (4 файла)",
-                titleEN: "Mistral Ministral 3 8B + 3B Vision (4 files)",
-                subRU: "Визуальное наведение на элементы экрана и проверка нажатий · 9.0 ГБ на SSD",
-                subEN: "Visual UI element grounding & tap verification · 9.0 GB on SSD",
-                specs: [ModelPackManager.ministral8BWeights, ModelPackManager.ministral8BMMProj, ModelPackManager.ministral3BWeights, ModelPackManager.ministral3BMMProj],
-                downloadTargetProfile: .fullAI
-            ),
-            DisplayModelRow(
-                id: "shield_granite",
-                titleRU: "Mistral Shieldstral 1.0 3B & IBM Granite 4.1 3B (2 файла)",
-                titleEN: "Mistral Shieldstral 1.0 3B & IBM Granite 4.1 3B (2 files)",
-                subRU: "Контроль безопасности действий и уточнение целей · 4.2 ГБ на SSD",
-                subEN: "Action safety guardrails & goal ambiguity resolution · 4.2 GB on SSD",
-                specs: [ModelPackManager.shieldstralWeights, ModelPackManager.graniteWeights],
-                downloadTargetProfile: .fullAI
-            ),
-            DisplayModelRow(
-                id: "nomic",
-                titleRU: "Nomic Embed Text v2 MoE (1 файл)",
-                titleEN: "Nomic Embed Text v2 MoE (1 file)",
-                subRU: "Векторная память пройденных экранов и сценариев · 0.55 ГБ на SSD",
-                subEN: "Vector memory of discovered screens & scenarios · 0.55 GB on SSD",
-                specs: [ModelPackManager.nomicEmbedWeights],
-                downloadTargetProfile: .fullAI
-            )
-        ]
-    }
+    // MARK: - 4. Local Models Section (`3.01` `Локальные модели`)
 
     private var localModelsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Header Overline + Storage Action Capsules (`Папка с моделями…`, `Очистить X ГБ`)
-            HStack(alignment: .center, spacing: 10) {
-                Text(L10n.tr(lang, ru: "ЛОКАЛЬНЫЕ МОДЕЛИ ИИ (APPLE METAL · GGUF)", en: "LOCAL AI MODELS (APPLE METAL · GGUF)"))
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(.tertiary)
+        let installedCount = mm.installedFilesBySpecID.count
 
-                Spacer()
-
-                Menu {
-                    Button {
+        return VStack(alignment: .leading, spacing: 10) {
+            MarkovSectionHeader(L10n.tr(lang, ru: "Локальные модели", en: "Local models")) {
+                HStack(spacing: 8) {
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Показать в Finder", en: "Show in Finder"),
+                        role: .secondary
+                    ) {
                         mm.revealModelsFolderInFinder()
-                    } label: {
-                        Label(L10n.tr(lang, ru: "Показать в Finder", en: "Show in Finder"), systemImage: "folder")
                     }
-                    Button {
-                        mm.chooseCustomModelsFolder(language: lang)
-                    } label: {
-                        Label(L10n.tr(lang, ru: "Выбрать папку с моделями…", en: "Choose Models Folder…"), systemImage: "folder.badge.gearshape")
-                    }
-                    Button {
-                        mm.scanInstalledModels()
-                    } label: {
-                        Label(L10n.tr(lang, ru: "Пересканировать веса GGUF", en: "Rescan GGUF Weights"), systemImage: "arrow.clockwise")
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text(L10n.tr(lang, ru: "Папка с моделями…", en: "Models Folder…"))
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .background(MarkovPalette.badgeNeutralFill, in: Capsule())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
 
-                Button {
-                    showDeleteModelsConfirmation = true
-                } label: {
-                    Text(
-                        L10n.tr(
-                            lang,
-                            ru: "Очистить \(installedGBString) ГБ",
-                            en: "Clean \(installedGBString) GB"
-                        )
-                    )
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(MarkovPalette.dangerText)
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .background(MarkovPalette.badgeNeutralFill, in: Capsule())
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Удалить модели…", en: "Delete models…"),
+                        role: .danger,
+                        isDisabled: installedCount == 0
+                    ) {
+                        activeModal = .deleteModelsConfirm
+                    }
                 }
-                .buttonStyle(.plain)
             }
 
-            // 4-Row Grouped Card
-            MarkovGroupedSection {
-                let rows = canonicalFourRows
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    let installedCount = row.specs.filter { mm.installedFilesBySpecID[$0.id] != nil }.count
-                    let isAllReady = (installedCount == row.specs.count)
+            MarkovCardSurface(horizontalPadding: 16, verticalPadding: 6) {
+                let groups = canonicalGroups
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    let readyCount = group.specs.filter { mm.installedFilesBySpecID[$0.id] != nil }.count
+                    let isInstalled = (readyCount == group.specs.count)
+                    let isLoadedInRAM: Bool = {
+                        guard isInstalled else { return false }
+                        switch supervisor.selectedProfile {
+                        case .coreOnly:
+                            return false
+                        case .compactAI:
+                            return group.id == "gemma4"
+                        case .fullAI:
+                            return true
+                        }
+                    }()
 
-                    MarkovFormRow(
-                        title: lang == .ru ? row.titleRU : row.titleEN,
-                        subtitle: lang == .ru ? row.subRU : row.subEN,
-                        showDivider: index < rows.count - 1
-                    ) {
-                        if isAllReady {
-                            Text(L10n.tr(lang, ru: "Готово · Metal", en: "Ready · Metal"))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(MarkovPalette.successText)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(MarkovPalette.successTint, in: Capsule())
-                        } else {
-                            MarkovCapsuleButton(
-                                L10n.tr(lang, ru: "Скачать", en: "Download"),
-                                icon: "arrow.down.circle",
-                                role: .blueAction,
-                                isDisabled: mm.activeDownloadProfile != nil
-                            ) {
-                                mm.startOrResumeDownload(for: row.downloadTargetProfile)
+                    Button {
+                        activeModal = .inspectGroupFiles(group)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "cpu")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(MarkovPalette.blue)
+                                .frame(width: 16)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(group.title)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(MarkovPalette.ink)
+                                Text(lang == .ru ? group.sizeRU : group.sizeEN)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(MarkovPalette.sub)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if isLoadedInRAM {
+                                MarkovStatusPill(
+                                    L10n.tr(lang, ru: "В памяти", en: "In memory"),
+                                    tone: .positive
+                                )
+                            } else if isInstalled {
+                                MarkovStatusPill(
+                                    L10n.tr(lang, ru: "На диске", en: "On disk"),
+                                    tone: .neutral
+                                )
+                            } else {
+                                MarkovStatusPill(
+                                    L10n.tr(lang, ru: "Не скачано", en: "Not installed"),
+                                    tone: .blue
+                                )
+                            }
+
+                            Text("›")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(MarkovPalette.sub)
+                        }
+                        .frame(height: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if index < groups.count - 1 {
+                        MarkovHairlineDivider()
+                    }
+                }
+            }
+
+            Text(
+                L10n.tr(
+                    lang,
+                    ru: "Установлено \(L10n.pluralRU(installedCount, one: "файл", few: "файла", many: "файлов")) · \(installedGBFormatted) ГБ на диске · 13 ролей",
+                    en: "\(installedCount) files installed · \(installedGBFormatted) GB on disk · 13 roles"
+                )
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(MarkovPalette.sub)
+        }
+    }
+
+    // MARK: - Modals (`3.03`, `3.11`, `3.18`, `3.22`)
+
+    @ViewBuilder
+    private func modalView(for modal: ModelsModal) -> some View {
+        switch modal {
+        case .oomGuardrail:
+            MarkovModalDialog(
+                title: L10n.tr(lang, ru: "Недостаточно памяти ОЗУ", en: "Insufficient Mac Memory"),
+                width: 396,
+                onDismiss: { activeModal = nil }
+            ) {
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "На этом Mac установлено \(hw.totalMemoryGB) ГБ ОЗУ. Режим «Только AI» с 13 ролями требует от 36 ГБ памяти. Используйте «Компактный AI» или «Только ядро».",
+                        en: "This Mac has \(hw.totalMemoryGB) GB RAM. “AI Only” with 13 roles requires at least 36 GB. Choose “Compact AI” or “Core Only”."
+                    )
+                )
+                .font(.system(size: 13))
+                .foregroundStyle(MarkovPalette.sub)
+                .fixedSize(horizontal: false, vertical: true)
+            } actionsContent: {
+                MarkovCapsuleButton(L10n.tr(lang, ru: "Закрыть", en: "Close"), role: .secondary) {
+                    activeModal = nil
+                }
+                MarkovCapsuleButton(L10n.tr(lang, ru: "Компактный AI", en: "Compact AI"), role: .primary) {
+                    supervisor.selectedProfile = .compactAI
+                    activeModal = nil
+                }
+            }
+
+        case .deleteModelsConfirm:
+            let count = mm.installedFilesBySpecID.count
+            MarkovModalDialog(
+                title: L10n.tr(lang, ru: "Удалить модели с Mac?", en: "Delete Models from Mac?"),
+                width: 404,
+                onDismiss: { activeModal = nil }
+            ) {
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "\(hw.macModelName) · \(hw.totalMemoryGB) ГБ ОЗУ. На удаление выбран набор из \(count) файлов · \(installedGBFormatted) ГБ. Останется режим «Только ядро».",
+                        en: "\(hw.macModelName) · \(hw.totalMemoryGB) GB RAM. Managed downloaded model files will be removed and the agent will switch to “Core Only”."
+                    )
+                )
+                .font(.system(size: 13))
+                .foregroundStyle(MarkovPalette.sub)
+                .fixedSize(horizontal: false, vertical: true)
+            } actionsContent: {
+                MarkovCapsuleButton(L10n.tr(lang, ru: "Отмена", en: "Cancel"), role: .secondary) {
+                    activeModal = nil
+                }
+                MarkovCapsuleButton(
+                    L10n.tr(lang, ru: "Удалить модели", en: "Delete models"),
+                    role: .delete
+                ) {
+                    let res = mm.deleteManagedDownloadedModels()
+                    supervisor.selectedProfile = .coreOnly
+                    supervisor.appendLog(
+                        source: .llama,
+                        level: .info,
+                        message: "Удалены загруженные файлы моделей (\(res.deletedCount)), включён режим «Только ядро»"
+                    )
+                    activeModal = nil
+                }
+            }
+
+        case .inspectGroupFiles(let group):
+            MarkovModalDialog(
+                title: L10n.tr(lang, ru: "Модели на диске", en: "Models on Disk"),
+                width: 416,
+                onDismiss: { activeModal = nil }
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(
+                        mm.customModelsDirectory
+                            ?? L10n.tr(
+                                lang,
+                                ru: "Библиотека → Application Support → Markov → models",
+                                en: "Library → Application Support → Markov → models"
+                            )
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(MarkovPalette.sub)
+                    .lineLimit(2)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(group.specs) { spec in
+                            let installedPath = mm.installedFilesBySpecID[spec.id]
+                            let filename = installedPath.map { ($0 as NSString).lastPathComponent } ?? spec.canonicalFilename
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(installedPath != nil ? MarkovPalette.blue : MarkovPalette.muted)
+                                Text(filename)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(installedPath != nil ? MarkovPalette.ink : MarkovPalette.muted)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
                             }
                         }
                     }
+                    .padding(.top, 2)
+                }
+            } actionsContent: {
+                if group.specs.contains(where: { mm.installedFilesBySpecID[$0.id] == nil }) {
+                    MarkovCapsuleButton(L10n.tr(lang, ru: "Скачать", en: "Download"), role: .secondary) {
+                        mm.startOrResumeDownload(for: group.targetProfile)
+                        activeModal = nil
+                    }
+                } else {
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Показать в Finder", en: "Show in Finder"),
+                        role: .secondary
+                    ) {
+                        mm.revealModelsFolderInFinder()
+                    }
+                }
+                MarkovCapsuleButton(L10n.tr(lang, ru: "Готово", en: "Done"), role: .primary, minWidth: 74) {
+                    activeModal = nil
+                }
+            }
+
+        case .cancelDownloadConfirm:
+            MarkovModalDialog(
+                title: L10n.tr(lang, ru: "Отменить загрузку пакета?", en: "Cancel Package Download?"),
+                width: 384,
+                onDismiss: { activeModal = nil }
+            ) {
+                Text(
+                    L10n.tr(
+                        lang,
+                        ru: "Текущая закачка будет остановлена. Агент продолжит работу в режиме «\(supervisor.selectedProfile.title(.ru))».",
+                        en: "The current download will stop. The agent will remain in “\(supervisor.selectedProfile.title(.en))” mode."
+                    )
+                )
+                .font(.system(size: 13))
+                .foregroundStyle(MarkovPalette.sub)
+                .fixedSize(horizontal: false, vertical: true)
+            } actionsContent: {
+                MarkovCapsuleButton(L10n.tr(lang, ru: "Продолжить", en: "Keep Downloading"), role: .secondary) {
+                    activeModal = nil
+                }
+                MarkovCapsuleButton(L10n.tr(lang, ru: "Отменить загрузку", en: "Cancel Download"), role: .delete) {
+                    mm.cancelDownload()
+                    activeModal = nil
                 }
             }
         }

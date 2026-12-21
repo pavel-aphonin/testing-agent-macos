@@ -8,8 +8,35 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 
     public var displayTitle: String {
         switch self {
-        case .ru: return "Русский (RU)"
-        case .en: return "English (EN)"
+        case .ru: return "Русский"
+        case .en: return "English"
+        }
+    }
+}
+
+public enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    public var id: String { rawValue }
+
+    public func title(_ lang: AppLanguage) -> String {
+        switch (self, lang) {
+        case (.system, .ru): return "Системное"
+        case (.system, .en): return "System"
+        case (.light, .ru): return "Светлое"
+        case (.light, .en): return "Light"
+        case (.dark, .ru): return "Тёмное"
+        case (.dark, .en): return "Dark"
+        }
+    }
+
+    public var next: AppAppearanceMode {
+        switch self {
+        case .system: return .light
+        case .light: return .dark
+        case .dark: return .system
         }
     }
 }
@@ -27,8 +54,8 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
         case (.coreOnly, .en): return "Core Only"
         case (.compactAI, .ru): return "Компактный AI"
         case (.compactAI, .en): return "Compact AI"
-        case (.fullAI, .ru): return "Только AI · 13 ролей"
-        case (.fullAI, .en): return "AI Only · 13 Roles"
+        case (.fullAI, .ru): return "Только AI"
+        case (.fullAI, .en): return "AI Only"
         }
     }
 
@@ -38,8 +65,19 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
         case (.coreOnly, .en): return "Core Only"
         case (.compactAI, .ru): return "Компактный AI"
         case (.compactAI, .en): return "Compact AI"
-        case (.fullAI, .ru): return "Только AI · 13 ролей"
-        case (.fullAI, .en): return "AI Only · 13 Roles"
+        case (.fullAI, .ru): return "Только AI"
+        case (.fullAI, .en): return "AI Only"
+        }
+    }
+
+    public func compactSegmentTitle(_ lang: AppLanguage) -> String {
+        switch (self, lang) {
+        case (.coreOnly, .ru): return "Ядро"
+        case (.coreOnly, .en): return "Core"
+        case (.compactAI, .ru): return "Компактный"
+        case (.compactAI, .en): return "Compact"
+        case (.fullAI, .ru): return "Только AI"
+        case (.fullAI, .en): return "AI Only"
         }
     }
 
@@ -56,46 +94,46 @@ public enum AgentProfile: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public func ramTierSubtitle(_ lang: AppLanguage) -> String {
         switch (self, lang) {
-        case (.coreOnly, .ru): return "От 16 ГБ памяти"
-        case (.coreOnly, .en): return "16+ GB Memory"
-        case (.compactAI, .ru): return "16–24 ГБ памяти"
-        case (.compactAI, .en): return "16–24 GB Memory"
-        case (.fullAI, .ru): return "36+ ГБ памяти"
-        case (.fullAI, .en): return "36+ GB Memory"
+        case (.coreOnly, .ru): return "От 16 ГБ"
+        case (.coreOnly, .en): return "From 16 GB"
+        case (.compactAI, .ru): return "От 16 ГБ"
+        case (.compactAI, .en): return "From 16 GB"
+        case (.fullAI, .ru): return "От 36 ГБ"
+        case (.fullAI, .en): return "From 36 GB"
         }
     }
 
     public func badgeText(_ lang: AppLanguage) -> String {
         switch (self, lang) {
         case (.coreOnly, .ru):
-            return "0 ГБ моделей · < 300 МБ ОЗУ"
+            return "До 300 МБ ОЗУ"
         case (.coreOnly, .en):
-            return "0 GB Models · < 300 MB RAM"
+            return "Up to 300 MB RAM"
         case (.compactAI, .ru):
-            return "Gemma 4 E4B · 6.1 ГБ"
+            return "6,1 ГБ на диске"
         case (.compactAI, .en):
-            return "Gemma 4 E4B · 6.1 GB"
+            return "6.1 GB on disk"
         case (.fullAI, .ru):
-            return "11 моделей ИИ · ~24 ГБ"
+            return "24,1 ГБ на диске"
         case (.fullAI, .en):
-            return "11 AI Models · ~24 GB"
+            return "24.1 GB on disk"
         }
     }
 
     public func detailDescription(_ lang: AppLanguage) -> String {
         switch (self, lang) {
         case (.coreOnly, .ru):
-            return "Быстрый алгоритмический движок и автосценарии без загрузки нейросетей и без нагрузки на память."
+            return "Автосценарии без локальных моделей."
         case (.coreOnly, .en):
-            return "Fast algorithmic exploration engine and automated scenarios with zero neural network downloads."
+            return "Automated scenarios without local models."
         case (.compactAI, .ru):
-            return "Гибридное и визуальное исследование экранов на мультимодальной модели Gemma 4 E4B (Apple Metal)."
+            return "Gemma 4 для работы с экраном и текстом."
         case (.compactAI, .en):
-            return "Hybrid and visual screen exploration powered by multimodal Gemma 4 E4B on Apple Metal."
+            return "Gemma 4 for screen and text tasks."
         case (.fullAI, .ru):
-            return "Локальные модели ИИ (Apple Metal) для 13 специализированных ролей: Gemma 4, Ministral 3, Shieldstral, Granite 4.1 и Nomic."
+            return "13 ролей для глубокого тестирования."
         case (.fullAI, .en):
-            return "Local AI models on Apple Metal across 13 specialized roles: Gemma 4, Ministral 3, Shieldstral, Granite 4.1, and Nomic."
+            return "13 roles for deep exploration."
         }
     }
 
@@ -154,5 +192,19 @@ public enum ControlTab: String, CaseIterable, Identifiable, Sendable {
 public struct L10n {
     public static func tr(_ lang: AppLanguage, ru: String, en: String) -> String {
         lang == .ru ? ru : en
+    }
+
+    public static func formatDecimal(_ value: Double, decimals: Int = 1, lang: AppLanguage) -> String {
+        let str = String(format: "%.\(decimals)f", value)
+        return lang == .ru ? str.replacingOccurrences(of: ".", with: ",") : str
+    }
+
+    public static func pluralRU(_ count: Int, one: String, few: String, many: String) -> String {
+        let n = abs(count) % 100
+        let n1 = n % 10
+        if n > 10 && n < 20 { return "\(count) \(many)" }
+        if n1 > 1 && n1 < 5 { return "\(count) \(few)" }
+        if n1 == 1 { return "\(count) \(one)" }
+        return "\(count) \(many)"
     }
 }

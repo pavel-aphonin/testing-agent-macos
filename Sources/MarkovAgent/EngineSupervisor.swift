@@ -20,8 +20,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Sendable {
 
     public func title(_ lang: AppLanguage) -> String {
         switch (self, lang) {
-        case (.vercelCloud, .ru): return "Markov Cloud"
-        case (.vercelCloud, .en): return "Markov Cloud"
+        case (.vercelCloud, .ru): return "Облако"
+        case (.vercelCloud, .en): return "Cloud"
         case (.localBench, .ru): return "Локальный"
         case (.localBench, .en): return "Local"
         case (.customEnterprise, .ru): return "Корпоративный"
@@ -97,7 +97,7 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.7"
+    public static let appVersion = "0.16.8"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -105,15 +105,55 @@ public final class EngineSupervisor {
     private static let runnerNameKey = "markov.runnerName"
     private static let profileKey = "markov.selectedProfile"
     private static let languageKey = "markov.language"
+    private static let appearanceKey = "markov.appearanceMode"
     private static let launchAtLoginKey = "markov.launchAtLogin"
     private static let liveMirrorKey = "markov.liveMirrorEnabled"
+    private static let acceptingTasksKey = "markov.acceptingTasks"
 
     public var language: AppLanguage {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: Self.languageKey) }
     }
 
+    public var appearanceMode: AppAppearanceMode = .system {
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.appearanceKey)
+            applySystemAppearance()
+        }
+    }
+
     public var selectedTab: ControlTab = .connection
-    public var showSettingsSheet: Bool = false
+    public var showInlineSettings: Bool = false
+    public var showSettingsSheet: Bool {
+        get { showInlineSettings }
+        set { showInlineSettings = newValue }
+    }
+
+    // Accessibility preview toggles (`7.01–7.07 Параметры · Универсальный доступ`)
+    public var previewReduceTransparency: Bool = false
+    public var previewIncreaseContrast: Bool = false
+    public var previewReduceMotion: Bool = false
+    public var previewShowBorders: Bool = false
+
+    // Transient inline toast feedback (`Ключ скопирован`, `Адрес скопирован`, `ID скопирован`)
+    public var transientFeedbackMessage: String? = nil
+
+    // Floating stream indicator visibility (`4.18` / `6.07`)
+    public var isBroadcastIndicatorHidden: Bool = false
+
+    public var acceptingTasks: Bool = true {
+        didSet {
+            UserDefaults.standard.set(acceptingTasks, forKey: Self.acceptingTasksKey)
+            if acceptingTasks {
+                if isPaired && !isEngineRunning {
+                    Task { await startEngine() }
+                }
+            } else {
+                if isEngineRunning && activeRunId == nil {
+                    stopEngine()
+                }
+            }
+        }
+    }
 
     public var serverURL: String {
         didSet { UserDefaults.standard.set(serverURL, forKey: Self.serverURLKey) }
@@ -194,6 +234,19 @@ public final class EngineSupervisor {
         let savedLang = UserDefaults.standard.string(forKey: Self.languageKey)
         self.language = AppLanguage(rawValue: savedLang ?? "RU") ?? .ru
 
+        if let savedApp = UserDefaults.standard.string(forKey: Self.appearanceKey),
+           let mode = AppAppearanceMode(rawValue: savedApp) {
+            self.appearanceMode = mode
+        } else {
+            self.appearanceMode = .system
+        }
+
+        if UserDefaults.standard.object(forKey: Self.acceptingTasksKey) != nil {
+            self.acceptingTasks = UserDefaults.standard.bool(forKey: Self.acceptingTasksKey)
+        } else {
+            self.acceptingTasks = true
+        }
+
         let initialURL = UserDefaults.standard.string(forKey: Self.serverURLKey)
             ?? "http://127.0.0.1:8000"
         self.serverURL = initialURL
@@ -250,8 +303,43 @@ public final class EngineSupervisor {
         )
 
         startPeriodicHardwareMonitor()
+        applySystemAppearance()
         Task {
             await deviceDiscovery.refreshAll()
+        }
+    }
+
+    public func applySystemAppearance() {
+        switch appearanceMode {
+        case .system:
+            NSApp?.appearance = nil
+        case .light:
+            NSApp?.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            NSApp?.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    public var cleanServerHost: String {
+        let base = normalizedServerURL
+        if let url = URL(string: base), let host = url.host {
+            if let port = url.port, port != 80 && port != 443 {
+                return "\(host):\(port)"
+            }
+            return host
+        }
+        return base
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+    }
+
+    public func flashFeedback(_ text: String) {
+        transientFeedbackMessage = text
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if transientFeedbackMessage == text {
+                transientFeedbackMessage = nil
+            }
         }
     }
 
@@ -425,10 +513,10 @@ public final class EngineSupervisor {
     }
 
     public static func maskedToken(_ token: String) -> String {
-        guard token.count > 10 else { return "••••••••" }
-        let prefix = token.hasPrefix("mkv_live_") ? "mkv_live_" : String(token.prefix(8))
-        let suffix = token.suffix(4)
-        return "\(prefix)••••••••••\(suffix)"
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "•••••••••••" }
+        let suffix = String(trimmed.suffix(4)).uppercased()
+        return "••••••••••• \(suffix)"
     }
 
     // MARK: - Heartbeat & Latency Check
@@ -1210,24 +1298,34 @@ public final class EngineSupervisor {
         consoleLogs.removeAll()
     }
 
-    public func formattedDiagnosticsReport(entries: [ConsoleLogEntry]? = nil) -> String {
+    public func formattedDiagnosticsReport(entries: [ConsoleLogEntry]? = nil, redactSensitive: Bool = true) -> String {
         let formatter = ISO8601DateFormatter()
         let logs = entries ?? consoleLogs
         var header: [String] = [
             "=== Марков Агент · Диагностический отчёт (v\(Self.appVersion)) ===",
             "Дата выгрузки: \(formatter.string(from: Date()))",
-            "Система: \(hardware.osVersionString) · \(hardware.chipName)",
+            "Система: \(hardware.osVersionString) · \(hardware.macModelName) · \(hardware.chipName)",
             "Память (ОЗУ): \(String(format: "%.1f", hardware.usedMemoryGB)) / \(hardware.totalMemoryGB) ГБ (\(hardware.memoryPressure.rawValue))",
             "Свободно на SSD: \(String(format: "%.1f", hardware.freeDiskSpaceGB)) ГБ",
             "Режим производительности: \(selectedProfile.rawValue)",
-            "Сервер: \(normalizedServerURL) (\(selectedPreset.rawValue))",
+            "Сервер: \(redactSensitive ? "[скрыт]" : normalizedServerURL) (\(selectedPreset.rawValue))",
             "Симуляторы iOS: \(deviceDiscovery.iosSimulators.count) (изолировано QA стендов: \(deviceDiscovery.filteredProtectedCount))",
             "Трансляция экрана: \(liveMirrorEnabled ? "включена" : "отключена") (разрешение ScreenCaptureKit: \(deviceDiscovery.screenCaptureGranted))",
             "=============================================================",
             ""
         ]
+        let tok = runnerToken.trimmingCharacters(in: .whitespacesAndNewlines)
         for item in logs {
-            header.append("[\(formatter.string(from: item.timestamp))] [\(item.source.rawValue)] [\(item.level.rawValue.uppercased())] \(item.message)")
+            var line = item.message
+            if redactSensitive {
+                if !tok.isEmpty {
+                    line = line.replacingOccurrences(of: tok, with: "[ключ скрыт]")
+                }
+                if !cleanServerHost.isEmpty {
+                    line = line.replacingOccurrences(of: normalizedServerURL, with: "[сервер скрыт]")
+                }
+            }
+            header.append("[\(formatter.string(from: item.timestamp))] [\(item.source.rawValue)] [\(item.level.rawValue.uppercased())] \(line)")
         }
         return header.joined(separator: "\n")
     }

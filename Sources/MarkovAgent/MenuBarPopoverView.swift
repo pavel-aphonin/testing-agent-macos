@@ -4,9 +4,9 @@ import AppKit
 public struct MenuBarPopoverView: View {
     @Bindable var supervisor: EngineSupervisor
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var sysReduceTransparency
     @State private var showMenuOOMWarning: Bool = false
-    @State private var pauseAfterCurrentRun: Bool = false
+    @State private var showStopRunConfirm: Bool = false
 
     public init(supervisor: EngineSupervisor) {
         self.supervisor = supervisor
@@ -14,467 +14,447 @@ public struct MenuBarPopoverView: View {
 
     private var lang: AppLanguage { supervisor.language }
 
+    private var effectiveReduceTransparency: Bool {
+        sysReduceTransparency || supervisor.previewReduceTransparency
+    }
+
+    private var preferredScheme: ColorScheme? {
+        switch supervisor.appearanceMode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
     public var body: some View {
         ZStack {
-            // Genuine Behind-Window Liquid Glass Popover Blur (NO opaque gradient!)
-            if reduceTransparency {
-                Color(nsColor: .windowBackgroundColor)
+            if effectiveReduceTransparency {
+                MarkovPalette.windowShellSolid
             } else {
                 BehindWindowVisualEffectView(material: .popover, blendingMode: .behindWindow)
-                MarkovPalette.popoverTint
+                MarkovPalette.pop
             }
 
-            // Concentric Geometry: Outer r=24 window -> pad=12 -> r=12 modules -> pad=6 -> r=6 inner rows
             VStack(alignment: .leading, spacing: 10) {
-                // 1. Popover Header (Brand Squircle + Workspace + Status Pill)
+                // 1. Header (`6.01` / `6.07`, `h=42pt`)
                 popoverHeader
 
-                // 2. Active Run Module (Indigo) OR Idle Readiness Module (r=12)
+                // 2. Active Run Card (`6.07`) OR Idle Queue Card (`6.01`)
                 if supervisor.activeRunId != nil {
-                    activeRunModule
+                    activeRunCard
                 } else {
-                    idleReadinessModule
+                    idleQueueCard
                 }
 
-                // 3. Concentric Horizontal 3-Tier Switcher Module (r=12, pad=6, inner r=6)
-                concentricHorizontalTierModule
+                // 3. Mode Switcher Card (`Ядро` | `Компактный` | `Только AI`)
+                modeSwitcherCard
 
-                // 4. 2-Tile Telemetry Grid (r=12)
-                telemetryTwoTileGrid
+                // 4. 2-Tile Telemetry Row (`ОЗУ Mac` + `Симуляторы` / `Трансляция`)
+                telemetryTwoTileRow
 
-                // 5. HIG Menu Commands Module (r=12, pad=6, inner r=6; ZERO ellipsis on ⌘0!)
-                higCommandsModule
+                // 5. Commands Card (`Открыть Марков Агент ⌘0` | `Принимать новые задачи` | `Завершить Марков Агент ⌘Q`)
+                commandsCard
             }
             .padding(12)
         }
+        .environment(\.markovReduceTransparency, effectiveReduceTransparency)
+        .environment(\.markovIncreaseContrast, supervisor.previewIncreaseContrast)
+        .environment(\.markovReduceMotion, supervisor.previewReduceMotion)
+        .environment(\.markovShowBorders, supervisor.previewShowBorders)
+        .preferredColorScheme(preferredScheme)
         .frame(width: 384)
+        .fixedSize(horizontal: false, vertical: true)
         .alert(
-            L10n.tr(lang, ru: "Защита памяти macOS", en: "Unified Memory Guardrail"),
+            L10n.tr(lang, ru: "Недостаточно памяти ОЗУ", en: "Insufficient Mac Memory"),
             isPresented: $showMenuOOMWarning
         ) {
             Button(L10n.tr(lang, ru: "Компактный AI", en: "Compact AI")) {
                 supervisor.selectedProfile = .compactAI
             }
             Button(L10n.tr(lang, ru: "Отмена", en: "Cancel"), role: .cancel) {}
-            Button(L10n.tr(lang, ru: "Всё равно включить", en: "Enable Anyway"), role: .destructive) {
-                supervisor.selectedProfile = .fullAI
-            }
         } message: {
             Text(
                 L10n.tr(
                     lang,
-                    ru: "На этом Mac \(supervisor.hardware.totalMemoryGB) ГБ ОЗУ. Полный конвейер из 11 моделей рассчитан на 36+ ГБ.",
-                    en: "This Mac has \(supervisor.hardware.totalMemoryGB) GB RAM. The 11-model pipeline targets 36+ GB."
+                    ru: "На этом Mac \(supervisor.hardware.totalMemoryGB) ГБ ОЗУ. Режим «Только AI» с 13 ролями требует от 36 ГБ.",
+                    en: "This Mac has \(supervisor.hardware.totalMemoryGB) GB RAM. “AI Only” requires 36+ GB."
                 )
             )
         }
     }
 
-    // MARK: - 1. Popover Header (1:1 Figma Screens 07 & 08)
+    // MARK: - 1. Header (`h=42pt`, `px=4pt`)
 
     private var popoverHeader: some View {
         let isActiveRun = (supervisor.activeRunId != nil)
-        let isReady = supervisor.isPaired
+        let isPaired = supervisor.isPaired
 
-        return HStack(alignment: .center, spacing: 10) {
+        let pillTitle: String
+        let pillTone: MarkovStatusTone
+        if isActiveRun {
+            pillTitle = L10n.tr(lang, ru: "Прогон", en: "Running")
+            pillTone = .purple
+        } else if !isPaired {
+            pillTitle = L10n.tr(lang, ru: "Не подключён", en: "Unpaired")
+            pillTone = .neutral
+        } else if !supervisor.acceptingTasks {
+            pillTitle = L10n.tr(lang, ru: "Пауза", en: "Paused")
+            pillTone = .warning
+        } else {
+            pillTitle = L10n.tr(lang, ru: "В сети", en: "Online")
+            pillTone = .positive
+        }
+
+        return HStack(spacing: 10) {
             MarkovGlassEmblemView(size: 32)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.tr(lang, ru: "Марков Агент", en: "Markov Agent"))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Text(supervisor.workspaceName)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(MarkovPalette.ink)
                     .lineLimit(1)
+
+                Text(
+                    isPaired
+                        ? supervisor.workspaceName
+                        : L10n.tr(lang, ru: "Этот Mac", en: "This Mac")
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(MarkovPalette.sub)
+                .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(
-                        isActiveRun
-                            ? MarkovPalette.indigoFill
-                            : (isReady ? MarkovPalette.emerald : Color.secondary)
-                    )
-                    .frame(width: 7, height: 7)
-
-                Text(
-                    isActiveRun
-                        ? L10n.tr(lang, ru: "Прогон активен", en: "Run Active")
-                        : (isReady
-                            ? L10n.tr(lang, ru: "Готов к работе", en: "Ready")
-                            : L10n.tr(lang, ru: "Не сопряжён", en: "Unpaired"))
-                )
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(
-                    isActiveRun
-                        ? MarkovPalette.indigo
-                        : (isReady ? MarkovPalette.successText : .secondary)
-                )
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(
-                isActiveRun
-                    ? MarkovPalette.indigoTint
-                    : (isReady ? MarkovPalette.successTint : MarkovPalette.badgeNeutralFill),
-                in: Capsule()
-            )
-            .fixedSize()
+            MarkovStatusPill(pillTitle, tone: pillTone)
         }
         .padding(.horizontal, 4)
-        .padding(.vertical, 2)
+        .frame(height: 42)
     }
 
-    // MARK: - 2A. Active Run Module (`r=12`, Indigo Progress + Stop Pill)
+    // MARK: - 2A. Idle Queue Card (`6.01 Ожидание`)
 
-    private var activeRunModule: some View {
-        let total = max(supervisor.totalEstimatedSteps, max(supervisor.currentStep, 1))
-        let ratio = min(max(Double(supervisor.currentStep) / Double(total), 0.08), 1.0)
+    private var idleQueueCard: some View {
+        let filesCount = supervisor.modelManager.installedFilesBySpecID.count
 
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    supervisor.activeRunGoal?.isEmpty == false
-                        ? supervisor.activeRunGoal!
-                        : L10n.tr(lang, ru: "Активный тестовый прогон", en: "Active Test Run")
-                )
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-                Text(
-                    L10n.tr(
-                        lang,
-                        ru: "\(supervisor.activeSimulator ?? "iPhone 18 Pro") · шаг \(supervisor.currentStep) из \(total)",
-                        en: "\(supervisor.activeSimulator ?? "iPhone 18 Pro") · step \(supervisor.currentStep) of \(total)"
-                    )
-                )
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(MarkovPalette.indigo)
-            }
-
-            GeometryReader { geo in
-                let w = max(geo.size.width, 20)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(MarkovPalette.badgeNeutralFill)
-                    Capsule()
-                        .fill(MarkovPalette.indigoFill)
-                        .frame(width: max(14, w * ratio))
-                }
-            }
-            .frame(height: 8)
-
-            HStack(alignment: .center, spacing: 8) {
-                Text(
-                    L10n.tr(
-                        lang,
-                        ru: "Экранов найдено: \(supervisor.screensFound)",
-                        en: "Screens discovered: \(supervisor.screensFound)"
-                    )
-                )
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-                Spacer()
-
-                MarkovCapsuleButton(
-                    L10n.tr(lang, ru: "Остановить", en: "Stop"),
-                    icon: "stop.fill",
-                    role: .subtleDanger
-                ) {
-                    supervisor.stopActiveRun()
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(
-            MarkovPalette.popoverModuleFill,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MarkovPalette.indigoFill, lineWidth: 1)
-        )
-    }
-
-    // MARK: - 2B. Idle Readiness Module (`r=12`, inner summary row `r=6`)
-
-    private var idleReadinessModule: some View {
-        let modelCount = supervisor.modelManager.installedFilesBySpecID.count
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(
-                        supervisor.isEngineRunning ? MarkovPalette.successText : Color.secondary
-                    )
-
-                VStack(alignment: .leading, spacing: 2) {
+        return MarkovCardSurface(horizontalPadding: 14, verticalPadding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(
-                        supervisor.isEngineRunning
-                            ? L10n.tr(lang, ru: "Ожидание новых запусков", en: "Awaiting New Runs")
-                            : L10n.tr(lang, ru: "Готов к запуску службы", en: "Daemon Ready to Start")
+                        !supervisor.isPaired
+                            ? L10n.tr(lang, ru: "Требуется подключение", en: "Connection required")
+                            : (supervisor.acceptingTasks
+                                ? L10n.tr(lang, ru: "Ожидание задач", en: "Awaiting tasks")
+                                : L10n.tr(lang, ru: "Приём приостановлен", en: "Intake paused"))
                     )
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(MarkovPalette.ink)
 
                     Text(
                         L10n.tr(
                             lang,
-                            ru: "Очередь пуста · доступно моделей в Metal: \(modelCount)",
-                            en: "Queue empty · Metal models ready: \(modelCount)"
+                            ru: "Очередь пуста · \(filesCount) файлов установлено",
+                            en: "Queue empty · \(filesCount) model files installed"
                         )
                     )
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(MarkovPalette.sub)
                 }
-            }
 
-            // Concentric inner row (`r=6`)
-            HStack {
                 Text(
-                    supervisor.isEngineRunning
-                        ? L10n.tr(lang, ru: "Локальная шина в памяти активна", en: "In-memory local bus active")
-                        : L10n.tr(lang, ru: "Фоновый приём задач остановлен", en: "Task polling paused")
+                    supervisor.isPaired
+                        ? L10n.tr(lang, ru: "Готов к приёму прогонов", en: "Ready for incoming test runs")
+                        : L10n.tr(lang, ru: "Откройте главное окно для сопряжения Mac", en: "Open main window to pair this Mac")
                 )
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.primary)
+                .font(.system(size: 12))
+                .foregroundStyle(MarkovPalette.sub)
 
-                Spacer()
+                HStack {
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Журнал", en: "Log"),
+                        role: .secondary
+                    ) {
+                        supervisor.showInlineSettings = false
+                        supervisor.selectedTab = .console
+                        openWindow(id: "main")
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
 
-                Button {
-                    supervisor.toggleEngine()
-                } label: {
-                    Text(
-                        supervisor.isEngineRunning
-                            ? L10n.tr(lang, ru: "В сети · ОК", en: "Online · OK")
-                            : L10n.tr(lang, ru: "Запустить", en: "Start")
-                    )
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(supervisor.isEngineRunning ? MarkovPalette.successText : MarkovPalette.blueText)
+                    Spacer()
+
+                    MarkovCapsuleButton(
+                        supervisor.isPaired
+                            ? L10n.tr(lang, ru: "К устройствам", en: "Simulators")
+                            : L10n.tr(lang, ru: "Подключить…", en: "Connect…"),
+                        role: .primary
+                    ) {
+                        supervisor.showInlineSettings = false
+                        supervisor.selectedTab = supervisor.isPaired ? .devices : .connection
+                        openWindow(id: "main")
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.top, 2)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                MarkovPalette.inputFieldFill,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        }
+    }
+
+    // MARK: - 2B. Active Run Card (`6.07 Прогон · 14 / 30`)
+
+    private var activeRunCard: some View {
+        let total = max(supervisor.totalEstimatedSteps, max(supervisor.currentStep, 1))
+        let ratio = min(max(Double(supervisor.currentStep) / Double(total), 0.08), 1.0)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: 9) {
+            Text(
+                supervisor.activeRunGoal?.isEmpty == false
+                    ? supervisor.activeRunGoal!
+                    : L10n.tr(lang, ru: "Активный тестовый прогон", en: "Active test run")
             )
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(MarkovPalette.ink)
+            .lineLimit(1)
+
+            Text(
+                L10n.tr(
+                    lang,
+                    ru: "\(supervisor.activeSimulator ?? "iPhone 18 Pro")  ·  выполнено \(supervisor.currentStep) из \(total)",
+                    en: "\(supervisor.activeSimulator ?? "iPhone 18 Pro")  ·  completed \(supervisor.currentStep) of \(total)"
+                )
+            )
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(MarkovPalette.indigo)
+
+            GeometryReader { geo in
+                let w = max(geo.size.width, 20)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(MarkovPalette.track)
+                    Capsule()
+                        .fill(MarkovPalette.violet)
+                        .frame(width: max(14, w * ratio))
+                }
+            }
+            .frame(height: 7)
+
+            if showStopRunConfirm {
+                HStack(spacing: 8) {
+                    Text(L10n.tr(lang, ru: "Остановить тест?", en: "Stop test?"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(MarkovPalette.ink)
+                    Spacer()
+                    MarkovCapsuleButton(L10n.tr(lang, ru: "Нет", en: "No"), role: .secondary) {
+                        showStopRunConfirm = false
+                    }
+                    MarkovCapsuleButton(L10n.tr(lang, ru: "Остановить", en: "Stop"), role: .delete) {
+                        showStopRunConfirm = false
+                        supervisor.stopActiveRun()
+                    }
+                }
+                .padding(.top, 2)
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Экранов: \(supervisor.screensFound)",
+                                en: "Screens: \(supervisor.screensFound)"
+                            )
+                        )
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(MarkovPalette.ink)
+
+                        Text(supervisor.selectedProfile.shortTitle(lang))
+                            .font(.system(size: 12))
+                            .foregroundStyle(MarkovPalette.sub)
+                    }
+
+                    Spacer()
+
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Остановить прогон…", en: "Stop run…"),
+                        role: .danger
+                    ) {
+                        showStopRunConfirm = true
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(
-            MarkovPalette.popoverModuleFill,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MarkovPalette.cardBorder, lineWidth: 0.75)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MarkovPalette.purple, in: shape)
+        .overlay(shape.strokeBorder(MarkovPalette.line, lineWidth: 1))
     }
 
-    // MARK: - 3. Concentric Horizontal 3-Tier Switcher (`r=12`, `pad=6`, inner `r=6`)
+    // MARK: - 3. Mode Switcher Card (`Ядро` | `Компактный` | `Только AI`)
 
-    private var concentricHorizontalTierModule: some View {
-        let items: [(AgentProfile, String, String)] = [
-            (.coreOnly, "Только ядро", "Core Only"),
-            (.compactAI, "Компактный", "Compact"),
-            (.fullAI, "Только AI", "AI Only")
-        ]
-
-        return HStack(spacing: 4) {
-            ForEach(items, id: \.0.id) { profile, ru, en in
-                let isSelected = (supervisor.selectedProfile == profile)
-                Button {
-                    if profile == .fullAI && supervisor.hardware.totalMemoryGB < 32 && !isSelected {
-                        showMenuOOMWarning = true
-                    } else {
-                        withAnimation(.interactiveSpring(response: 0.24, dampingFraction: 0.86)) {
+    private var modeSwitcherCard: some View {
+        MarkovCardSurface(horizontalPadding: 10, verticalPadding: 10) {
+            VStack(alignment: .leading, spacing: 7) {
+                MarkovSegmentedBar(
+                    options: AgentProfile.allCases,
+                    selection: $supervisor.selectedProfile,
+                    fullWidth: true,
+                    label: { $0.compactSegmentTitle(lang) },
+                    onSelect: { profile in
+                        if profile == .fullAI && supervisor.hardware.totalMemoryGB < 32 && supervisor.selectedProfile != .fullAI {
+                            showMenuOOMWarning = true
+                        } else {
                             supervisor.selectedProfile = profile
                         }
                     }
-                } label: {
-                    Text(L10n.tr(lang, ru: ru, en: en))
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? MarkovPalette.indigo : .secondary)
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(MarkovPalette.indigoTint)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(MarkovPalette.indigoFill, lineWidth: 1)
-                                    )
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(6)
-        .background(
-            MarkovPalette.popoverModuleFill,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MarkovPalette.cardBorder, lineWidth: 0.75)
-        )
-    }
-
-    // MARK: - 4. 2-Tile Telemetry Grid (`r=12`)
-
-    private var telemetryTwoTileGrid: some View {
-        HStack(spacing: 8) {
-            telemetryTile(
-                overline: supervisor.activeRunId != nil
-                    ? L10n.tr(lang, ru: "ПАМЯТЬ METAL", en: "METAL MEMORY")
-                    : L10n.tr(lang, ru: "КЭШ В ПРОСТОЕ", en: "IDLE CACHE"),
-                headline: L10n.tr(
-                    lang,
-                    ru: "\(String(format: "%.1f", supervisor.hardware.usedMemoryGB)) / \(supervisor.hardware.totalMemoryGB) ГБ",
-                    en: "\(String(format: "%.1f", supervisor.hardware.usedMemoryGB)) / \(supervisor.hardware.totalMemoryGB) GB"
-                ),
-                caption: L10n.tr(
-                    lang,
-                    ru: "\(supervisor.modelManager.installedFilesBySpecID.count) моделей в пуле",
-                    en: "\(supervisor.modelManager.installedFilesBySpecID.count) models in pool"
                 )
-            )
 
-            telemetryTile(
-                overline: supervisor.activeRunId != nil
-                    ? L10n.tr(lang, ru: "ТРАНСЛЯЦИЯ", en: "LIVE STREAM")
-                    : L10n.tr(lang, ru: "СИМУЛЯТОРЫ", en: "SIMULATORS"),
-                headline: supervisor.activeRunId != nil
-                    ? L10n.tr(lang, ru: "60 кадров/с", en: "60 fps")
-                    : L10n.tr(lang, ru: "\(supervisor.deviceDiscovery.iosSimulators.count) доступно", en: "\(supervisor.deviceDiscovery.iosSimulators.count) ready"),
-                caption: supervisor.liveMirrorEnabled
-                    ? L10n.tr(lang, ru: "Прямой эфир готов", en: "Live stream ready")
-                    : L10n.tr(lang, ru: "Трансляция выкл.", en: "Stream paused")
-            )
-        }
-    }
-
-    private func telemetryTile(overline: String, headline: String, caption: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(overline)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.5)
-                .foregroundStyle(.tertiary)
-
-            Text(headline)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            Text(caption)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            MarkovPalette.popoverModuleFill,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MarkovPalette.cardBorder, lineWidth: 0.75)
-        )
-    }
-
-    // MARK: - 5. HIG Commands Module (`r=12`, `pad=6`, inner rows `r=6`)
-
-    private var higCommandsModule: some View {
-        VStack(spacing: 2) {
-            Button {
-                openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
-            } label: {
-                HStack {
-                    Text(L10n.tr(lang, ru: "Открыть Марков Агент", en: "Open Markov Agent"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text("⌘0")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("0", modifiers: .command)
-
-            HStack {
                 Text(
                     supervisor.activeRunId != nil
-                        ? L10n.tr(lang, ru: "Пауза после текущего прогона", en: "Pause after current run")
-                        : L10n.tr(lang, ru: "Запускать при входе в macOS", en: "Launch at macOS login")
+                        ? L10n.tr(
+                            lang,
+                            ru: "Смена режима — со следующего прогона.",
+                            en: "Mode change applies starting next run."
+                        )
+                        : supervisor.selectedProfile.title(lang)
                 )
                 .font(.system(size: 12))
-                .foregroundStyle(.primary)
+                .foregroundStyle(MarkovPalette.sub)
+            }
+        }
+    }
 
-                Spacer()
+    // MARK: - 4. 2-Tile Telemetry Row (`h=73pt`, `gap=8pt`)
 
-                if supervisor.activeRunId != nil {
-                    MarkovGlassSwitch(isOn: $pauseAfterCurrentRun)
-                } else {
-                    MarkovGlassSwitch(
-                        isOn: Binding(
-                            get: { supervisor.launchAtLoginEnabled },
-                            set: { supervisor.setLaunchAtLogin($0) }
+    private var telemetryTwoTileRow: some View {
+        let usedStr = L10n.formatDecimal(supervisor.hardware.usedMemoryGB, decimals: 2, lang: lang)
+        let freeStr = L10n.formatDecimal(supervisor.hardware.freeMemoryGB, decimals: 2, lang: lang)
+        let sims = supervisor.deviceDiscovery.iosSimulators
+        let totalSims = sims.count + supervisor.deviceDiscovery.androidAVDs.count
+        let bootedSims = sims.filter(\.isBooted).count
+
+        return HStack(spacing: 8) {
+            telemetryTile(
+                label: L10n.tr(lang, ru: "ОЗУ Mac", en: "Mac RAM"),
+                value: L10n.tr(
+                    lang,
+                    ru: "\(usedStr) из \(supervisor.hardware.totalMemoryGB) ГБ",
+                    en: "\(usedStr) of \(supervisor.hardware.totalMemoryGB) GB"
+                ),
+                sub: L10n.tr(
+                    lang,
+                    ru: "\(freeStr) ГБ свободно",
+                    en: "\(freeStr) GB free"
+                )
+            )
+
+            if supervisor.activeRunId != nil && supervisor.liveMirrorEnabled {
+                telemetryTile(
+                    label: L10n.tr(lang, ru: "Трансляция", en: "Stream"),
+                    value: L10n.tr(lang, ru: "58 кадров/с", en: "58 fps"),
+                    sub: L10n.tr(lang, ru: "Задержка \(supervisor.latencyMs ?? 16) мс", en: "Latency \(supervisor.latencyMs ?? 16) ms")
+                )
+            } else {
+                telemetryTile(
+                    label: L10n.tr(lang, ru: "Симуляторы", en: "Simulators"),
+                    value: L10n.tr(lang, ru: "\(totalSims) доступны", en: "\(totalSims) available"),
+                    sub: L10n.tr(lang, ru: "\(bootedSims) запущен", en: "\(bootedSims) booted")
+                )
+            }
+        }
+    }
+
+    private func telemetryTile(label: String, value: String, sub: String) -> some View {
+        MarkovCardSurface(horizontalPadding: 11, verticalPadding: 9) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 12))
+                    .foregroundStyle(MarkovPalette.sub)
+                    .lineLimit(1)
+
+                Text(value)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(MarkovPalette.ink)
+                    .lineLimit(1)
+
+                Text(sub)
+                    .font(.system(size: 12))
+                    .foregroundStyle(MarkovPalette.sub)
+                    .lineLimit(1)
+            }
+        }
+        .frame(height: 73)
+    }
+
+    // MARK: - 5. Commands Card (`⌘0` | `Принимать новые задачи` | `⌘Q`)
+
+    private var commandsCard: some View {
+        MarkovCardSurface(horizontalPadding: 10, verticalPadding: 6) {
+            VStack(spacing: 4) {
+                Button {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                } label: {
+                    HStack {
+                        Text(L10n.tr(lang, ru: "Открыть Марков Агент", en: "Open Markov Agent"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(MarkovPalette.ink)
+                        Spacer()
+                        Text("⌘0")
+                            .font(.system(size: 12))
+                            .foregroundStyle(MarkovPalette.sub)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("0", modifiers: .command)
+
+                MarkovHairlineDivider()
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.tr(lang, ru: "Принимать новые задачи", en: "Accept new tasks"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(MarkovPalette.ink)
+
+                        Text(
+                            supervisor.activeRunId != nil
+                                ? L10n.tr(lang, ru: "Текущий тест продолжится", en: "Current run will finish")
+                                : (supervisor.acceptingTasks
+                                    ? L10n.tr(lang, ru: "Приём включён", en: "Intake active")
+                                    : L10n.tr(lang, ru: "Приём на паузе", en: "Intake paused"))
                         )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    MarkovGlassSwitch(
+                        isOn: $supervisor.acceptingTasks,
+                        isDisabled: !supervisor.isPaired
                     )
                 }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+                .frame(height: 42)
 
-            Rectangle()
-                .fill(MarkovPalette.hairline)
-                .frame(height: 1)
-                .padding(.vertical, 2)
+                MarkovHairlineDivider()
 
-            Button {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                HStack {
-                    Text(L10n.tr(lang, ru: "Завершить Марков Агент", en: "Quit Markov Agent"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("⌘Q")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                Button {
+                    NSApplication.shared.terminate(nil)
+                } label: {
+                    HStack {
+                        Text(L10n.tr(lang, ru: "Завершить Марков Агент", en: "Quit Markov Agent"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(MarkovPalette.ink)
+                        Spacer()
+                        Text("⌘Q")
+                            .font(.system(size: 12))
+                            .foregroundStyle(MarkovPalette.sub)
+                    }
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .buttonStyle(.plain)
+                .keyboardShortcut("q", modifiers: .command)
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut("q", modifiers: .command)
         }
-        .padding(6)
-        .background(
-            MarkovPalette.popoverModuleFill,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MarkovPalette.cardBorder, lineWidth: 0.75)
-        )
     }
 }
