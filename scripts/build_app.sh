@@ -5,8 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 APP_NAME="MarkovAgent"
-APP_VERSION="0.16.9"
-BUILD_NUMBER="169"
+APP_VERSION="0.16.10"
+BUILD_NUMBER="170"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -23,16 +23,18 @@ if [[ ! -f "$BIN_PATH" ]]; then
   exit 1
 fi
 
-echo "=== [2/5] Generating Liquid Glass AppIcon.icns (#EE3424 + «М») ==="
+echo "=== [2/5] Compiling Focus icon for macOS ==="
 TMP_ICON_DIR="$(mktemp -d)"
-ICONSET_DIR="$TMP_ICON_DIR/AppIcon.iconset"
-swift "$ROOT_DIR/scripts/generate_icon.swift" "$ICONSET_DIR"
-
+trap 'rm -rf "$TMP_ICON_DIR"' EXIT
+xcrun actool "$ROOT_DIR/Branding/AppIcon.icon" --compile "$TMP_ICON_DIR" \
+    --platform macosx --target-device mac --minimum-deployment-target 26.0 \
+    --app-icon AppIcon --output-partial-info-plist "$TMP_ICON_DIR/Info.plist" \
+    --output-format human-readable-text --warnings --errors
+test -s "$TMP_ICON_DIR/AppIcon.icns" && test -s "$TMP_ICON_DIR/Assets.car"
 rm -rf "$APP_BUNDLE" "$ZIP_OUTPUT"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-
-/usr/bin/iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
-rm -rf "$TMP_ICON_DIR"
+cp "$TMP_ICON_DIR/AppIcon.icns" "$TMP_ICON_DIR/Assets.car" "$RESOURCES_DIR/"
+cp -R "$ROOT_DIR/Sources/MarkovAgent/Focus" "$RESOURCES_DIR/"
 
 echo "=== [3/5] Assembling ${APP_BUNDLE} & Info.plist ==="
 cp "$BIN_PATH" "$MACOS_DIR/${APP_NAME}"
@@ -51,6 +53,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleExecutable</key>
     <string>${APP_NAME}</string>
     <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>ai.markov.agent.macos</string>

@@ -161,11 +161,13 @@ public struct MarkovAgentSwiftUIApp: App {
         MenuBarExtra {
             MenuBarPopoverView(supervisor: supervisor)
         } label: {
-            Image(
-                systemName: supervisor.activeRunId != nil
-                    ? "bolt.fill"
-                    : "arrow.left.arrow.right"
-            )
+            HStack(spacing: 2) {
+                Image(nsImage: FocusMark.menu)
+                    .renderingMode(.template)
+                if supervisor.activeRunId != nil {
+                    Image(systemName: "bolt.fill")
+                }
+            }
             .accessibilityLabel(
                 L10n.tr(
                     supervisor.language,

@@ -258,9 +258,35 @@ extension View {
     }
 }
 
-// MARK: - 1:1 Figma Component: `Markov / Symbol / brand` (`32×32`, `r=8`, `13pt Semibold` "М")
+// MARK: - Markov / Symbol / brand
+
+@MainActor
+enum FocusMark {
+    // Distribution bundles carry the assets in Resources. SwiftPM provides them for swift run.
+    private static let bundle = Bundle.main.url(forResource: "Light-transparent", withExtension: "png", subdirectory: "Focus") != nil
+        ? Bundle.main : Bundle.module
+
+    private static func image(_ name: String) -> NSImage {
+        guard let url = bundle.url(forResource: name, withExtension: "png", subdirectory: "Focus"),
+              let image = NSImage(contentsOf: url) else {
+            assertionFailure("Missing Focus mark: \(name)")
+            return NSImage(size: NSSize(width: 18, height: 18))
+        }
+        return image
+    }
+
+    static let light = image("Light-transparent")
+    static let dark = image("Dark-transparent")
+    static let menu: NSImage = {
+        let mark = image("MarkovTemplate")
+        mark.size = NSSize(width: 18, height: 18)
+        mark.isTemplate = true
+        return mark
+    }()
+}
 
 public struct MarkovGlassEmblemView: View {
+    @Environment(\.colorScheme) private var scheme
     public var size: CGFloat = 32
 
     public init(size: CGFloat = 32) {
@@ -268,17 +294,11 @@ public struct MarkovGlassEmblemView: View {
     }
 
     public var body: some View {
-        let radius = max(7, size * 0.25)
-        ZStack {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(MarkovPalette.brandFill)
-
-            Text("М")
-                .font(.system(size: round(size * 0.41), weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image(nsImage: scheme == .dark ? FocusMark.dark : FocusMark.light)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

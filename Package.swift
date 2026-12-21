@@ -13,6 +13,7 @@ let package = Package(
         .executableTarget(
             name: "MarkovAgent",
             path: "Sources/MarkovAgent",
+            resources: [.copy("Focus")],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
