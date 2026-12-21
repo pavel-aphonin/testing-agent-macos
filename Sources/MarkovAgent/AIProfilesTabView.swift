@@ -109,14 +109,18 @@ public struct AIProfilesTabView: View {
                     // 2. 3-Column Mode Cards (`3.01` / `3.02`, 147pt height)
                     threeColumnModeSelector
 
-                    // 3. Active Download Card (`3.08`) OR Install Prompt Card (`3.07`) OR Local Models List (`3.01`)
+                    // 3. Active Download Card (`3.08`) OR Install Prompt Card (`3.07`) OR Empty Models Card (`3.20`) OR Local Models List (`3.01`)
                     if mm.activeDownloadProfile != nil {
                         activeDownloadProgressCard
                     } else if let pending = pendingInstallProfile, !mm.isPackReady(pending) {
                         installPackagePromptCard(for: pending)
                     }
 
-                    localModelsSection
+                    if mm.installedFilesBySpecID.isEmpty && mm.activeDownloadProfile == nil {
+                        emptyModelsCard
+                    } else {
+                        localModelsSection
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 18)
@@ -124,6 +128,50 @@ public struct AIProfilesTabView: View {
 
             if let modal = activeModal {
                 modalView(for: modal)
+            }
+        }
+    }
+
+    // MARK: - `3.20` Empty Models Card (`Локальных моделей нет`)
+
+    private var emptyModelsCard: some View {
+        MarkovCardSurface(horizontalPadding: 16, verticalPadding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.tr(lang, ru: "Локальных моделей нет", en: "No local models installed"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MarkovPalette.ink)
+
+                    Text(
+                        L10n.tr(
+                            lang,
+                            ru: "Режим «Только ядро» уже доступен. Установка модели не прерывает текущие задачи.",
+                            en: "“Core Only” mode is already ready. Installing models does not interrupt running tasks."
+                        )
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(MarkovPalette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Скачать 6,1 ГБ", en: "Download 6.1 GB"),
+                        role: .primary
+                    ) {
+                        mm.startOrResumeDownload(for: .compactAI)
+                    }
+
+                    if mm.customModelsDirectory != nil {
+                        MarkovCapsuleButton(
+                            L10n.tr(lang, ru: "Показать в Finder", en: "Show in Finder"),
+                            role: .secondary
+                        ) {
+                            mm.revealModelsFolderInFinder()
+                        }
+                    }
+                }
+                .padding(.top, 2)
             }
         }
     }
@@ -367,7 +415,6 @@ public struct AIProfilesTabView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .focusable()
         .focusEffect(cornerRadius: 12)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

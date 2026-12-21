@@ -237,11 +237,16 @@ private struct MarkovFocusRingModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .focused($isFocused)
-            .focusEffectDisabled(false)
+            .focusEffectDisabled(true)
             .overlay {
                 if isFocused {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(MarkovPalette.focusRing, lineWidth: 2)
+                    if cornerRadius >= 14 {
+                        Capsule()
+                            .strokeBorder(MarkovPalette.focusRing, lineWidth: 2)
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(MarkovPalette.focusRing, lineWidth: 2)
+                    }
                 }
             }
     }
@@ -407,30 +412,12 @@ public struct MarkovCapsuleButton: View {
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(MarkovPressableCapsuleStyle(
-            role: role,
-            isHovered: isHovered,
-            isDisabled: isDisabled,
-            solidMode: solidMode
-        ))
+        .buttonStyle(.plain)
         .onHover { hovering in
             isHovered = hovering
         }
         .disabled(isDisabled)
-        .focusable()
         .focusEffect(cornerRadius: 15)
-    }
-}
-
-private struct MarkovPressableCapsuleStyle: ButtonStyle {
-    let role: MarkovActionRole
-    let isHovered: Bool
-    let isDisabled: Bool
-    let solidMode: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .brightness(configuration.isPressed && !isDisabled ? -0.05 : 0)
     }
 }
 
@@ -486,7 +473,6 @@ public struct MarkovCircleIconButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .focusable()
         .focusEffect(cornerRadius: 15)
         .accessibilityLabel(accessibilityTitle)
         .help(accessibilityTitle)
@@ -536,7 +522,6 @@ public struct MarkovGlassSwitch: View {
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.52 : 1.0)
         .fixedSize()
-        .focusable()
         .focusEffect(cornerRadius: 14)
         .accessibilityValue(isOn ? "Включено" : "Выключено")
     }
@@ -708,6 +693,12 @@ public struct MarkovToolbarStatusCapsule: View {
         if supervisor.activeRunId != nil {
             return MarkovPalette.violet
         }
+        if supervisor.hasNetworkError {
+            return MarkovPalette.deleteSolid
+        }
+        if supervisor.isAgentServiceStopped {
+            return MarkovPalette.switchOff
+        }
         if !supervisor.acceptingTasks {
             return MarkovPalette.gold
         }
@@ -719,7 +710,13 @@ public struct MarkovToolbarStatusCapsule: View {
             return L10n.tr(lang, ru: "Не подключён", en: "Not connected")
         }
         if supervisor.activeRunId != nil {
-            return L10n.tr(lang, ru: "Выполняется прогон", en: "Run in progress")
+            return L10n.tr(lang, ru: "Идёт прогон", en: "Running")
+        }
+        if supervisor.hasNetworkError {
+            return L10n.tr(lang, ru: "Нет связи", en: "No connection")
+        }
+        if supervisor.isAgentServiceStopped {
+            return L10n.tr(lang, ru: "Остановлен · Запустить", en: "Stopped · Start")
         }
         if !supervisor.acceptingTasks {
             return L10n.tr(lang, ru: "Приём на паузе · Включить", en: "Paused · Resume")
@@ -731,7 +728,16 @@ public struct MarkovToolbarStatusCapsule: View {
         let solid = envReduceTransparency || sysReduceTransparency
         Button {
             guard supervisor.isPaired else { return }
-            if supervisor.activeRunId == nil {
+            if supervisor.activeRunId != nil {
+                supervisor.showInlineSettings = false
+                supervisor.selectedTab = .connection
+            } else if supervisor.hasNetworkError {
+                Task { await supervisor.testHeartbeatConnection() }
+            } else if supervisor.isAgentServiceStopped {
+                supervisor.isAgentServiceStopped = false
+                supervisor.acceptingTasks = true
+                Task { await supervisor.startEngine() }
+            } else {
                 supervisor.acceptingTasks.toggle()
             }
         } label: {
@@ -756,7 +762,6 @@ public struct MarkovToolbarStatusCapsule: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .focusable()
         .focusEffect(cornerRadius: 16)
     }
 }

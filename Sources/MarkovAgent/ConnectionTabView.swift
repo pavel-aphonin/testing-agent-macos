@@ -24,6 +24,7 @@ public struct ConnectionTabView: View {
     @State private var replaceKeyDraft: String = ""
     @State private var switchPresetDraft: ServerPreset = .vercelCloud
     @State private var switchServerURLDraft: String = ""
+    @State private var showStopRunConfirmModal: Bool = false
 
     private enum ConnectionModal: Identifiable {
         case pasteLink
@@ -60,7 +61,11 @@ public struct ConnectionTabView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if supervisor.isPaired {
-                        pairedConnectionContent
+                        if supervisor.activeRunId != nil {
+                            activeRunInWindowContent
+                        } else {
+                            pairedConnectionContent
+                        }
                     } else {
                         unpairedOnboardingContent
                     }
@@ -72,11 +77,222 @@ public struct ConnectionTabView: View {
             if let modal = activeModal {
                 modalOverlay(for: modal)
             }
+
+            if showStopRunConfirmModal {
+                MarkovModalDialog(
+                    title: L10n.tr(lang, ru: "Остановить текущий прогон?", en: "Stop Current Test Run?"),
+                    width: 392,
+                    onDismiss: { showStopRunConfirmModal = false }
+                ) {
+                    Text(
+                        L10n.tr(
+                            lang,
+                            ru: "Выполнение сценария будет прервано, а собранные шаги и скриншоты сохранятся в отчёте запуска.",
+                            en: "Scenario execution will stop and all captured steps and screenshots will be saved to the run report."
+                        )
+                    )
+                    .font(.system(size: 13))
+                    .foregroundStyle(MarkovPalette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                } actionsContent: {
+                    MarkovCapsuleButton(L10n.tr(lang, ru: "Продолжить", en: "Keep Running"), role: .secondary) {
+                        showStopRunConfirmModal = false
+                    }
+                    MarkovCapsuleButton(L10n.tr(lang, ru: "Остановить прогон", en: "Stop Run"), role: .delete) {
+                        showStopRunConfirmModal = false
+                        supervisor.lastRunSummary = LastRunSummary(
+                            outcome: .cancelled,
+                            goal: supervisor.activeRunGoal ?? L10n.tr(lang, ru: "Тестовый прогон", en: "Test run"),
+                            completedSteps: supervisor.currentStep,
+                            totalSteps: max(supervisor.totalEstimatedSteps, max(supervisor.currentStep, 1))
+                        )
+                        supervisor.stopActiveRun()
+                    }
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .markovOpenSwitchServerModal)) { _ in
             switchPresetDraft = supervisor.selectedPreset
             switchServerURLDraft = supervisor.serverURL
             activeModal = .switchServer
+        }
+    }
+
+    // MARK: - `6.23` Active Run Inside Main Window (1:1 Figma)
+
+    @ViewBuilder
+    private var activeRunInWindowContent: some View {
+        let total = max(supervisor.totalEstimatedSteps, max(supervisor.currentStep, 1))
+        let ratio = min(max(Double(supervisor.currentStep) / Double(total), 0.08), 1.0)
+        let simTitle = supervisor.activeSimulator ?? "iPhone 18 Pro"
+
+        MarkovCardSurface(horizontalPadding: 16, verticalPadding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(
+                        supervisor.activeRunGoal?.isEmpty == false
+                            ? supervisor.activeRunGoal!
+                            : L10n.tr(lang, ru: "Активный тестовый прогон", en: "Active test run")
+                    )
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MarkovPalette.ink)
+                    .lineLimit(1)
+
+                    Text("\(simTitle) · \(supervisor.workspaceName)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                        .lineLimit(1)
+                }
+
+                GeometryReader { geo in
+                    let w = max(geo.size.width, 20)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(MarkovPalette.track)
+                        Capsule()
+                            .fill(MarkovPalette.violet)
+                            .frame(width: max(14, w * ratio))
+                    }
+                }
+                .frame(height: 7)
+
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Выполнено \(supervisor.currentStep) из \(total)",
+                                en: "Completed \(supervisor.currentStep) of \(total)"
+                            )
+                        )
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(MarkovPalette.ink)
+
+                        Text(
+                            supervisor.activeStepActionSummary
+                                ?? "\(supervisor.selectedProfile.title(lang)) · \(L10n.tr(lang, ru: "экранов: \(supervisor.screensFound)", en: "screens: \(supervisor.screensFound)"))"
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                        .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Остановить прогон…", en: "Stop run…"),
+                        role: .danger
+                    ) {
+                        showStopRunConfirmModal = true
+                    }
+                }
+            }
+        }
+
+        MarkovSectionHeader(L10n.tr(lang, ru: "Управление задачами", en: "Task controls"))
+
+        MarkovCardSurface(horizontalPadding: 16, verticalPadding: 8) {
+            VStack(spacing: 6) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.tr(lang, ru: "Принимать новые задачи", en: "Accept new tasks"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(MarkovPalette.ink)
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Если выключить, агент завершит текущий прогон.",
+                                en: "If turned off, the agent finishes the current run first."
+                            )
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    MarkovGlassSwitch(isOn: $supervisor.acceptingTasks)
+                }
+                .frame(height: 46)
+
+                if supervisor.liveMirrorEnabled {
+                    MarkovHairlineDivider()
+
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L10n.tr(lang, ru: "В эфире · \(simTitle)", en: "Live stream · \(simTitle)"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(MarkovPalette.ink)
+                            Text(L10n.tr(lang, ru: "\(supervisor.workspaceName) · 58 кадров/с", en: "\(supervisor.workspaceName) · 58 fps"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(MarkovPalette.sub)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        MarkovCapsuleButton(
+                            L10n.tr(lang, ru: "Остановить эфир", en: "Stop stream"),
+                            role: .secondary
+                        ) {
+                            supervisor.stopBroadcastStream()
+                        }
+                    }
+                    .frame(height: 46)
+                }
+
+                MarkovHairlineDivider()
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.tr(lang, ru: "Сменить режим", en: "Change mode"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(MarkovPalette.ink)
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Изменение вступит в силу со следующего запуска.",
+                                en: "Mode changes take effect on the next test run."
+                            )
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Выбрать…", en: "Select…"),
+                        role: .secondary
+                    ) {
+                        supervisor.selectedTab = .models
+                    }
+                }
+                .frame(height: 46)
+
+                MarkovHairlineDivider()
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.tr(lang, ru: "Подключение", en: "Workspace pairing"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(MarkovPalette.ink)
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Отвязать Mac можно после завершения теста.",
+                                en: "Unpairing is available once the active run finishes."
+                            )
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    MarkovCapsuleButton(
+                        L10n.tr(lang, ru: "Отвязать Mac…", en: "Unpair Mac…"),
+                        role: .danger
+                    ) {
+                        onRequestUnpairMac()
+                    }
+                }
+                .frame(height: 46)
+            }
         }
     }
 
@@ -87,24 +303,30 @@ public struct ConnectionTabView: View {
         // 1. Workspace & Server Card (`r=12`, `px=16`, `py=14`, `gap=12`)
         MarkovCardSurface(horizontalPadding: 16, verticalPadding: 14) {
             VStack(spacing: 12) {
-                // Row 1 (`h=46`): Green check box + Workspace title + latency + "Проверить связь"
+                // Row 1 (`h=46`): Status box + Workspace title + latency + "Проверить связь" / "Повторить"
                 HStack(spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(
-                                supervisor.acceptingTasks
-                                    ? MarkovPalette.positive
-                                    : MarkovPalette.chip
+                                supervisor.hasNetworkError
+                                    ? MarkovPalette.negative
+                                    : (supervisor.isAgentServiceStopped ? MarkovPalette.chip : MarkovPalette.positive)
                             )
                             .frame(width: 38, height: 38)
 
-                        Circle()
-                            .fill(
-                                supervisor.acceptingTasks
-                                    ? MarkovPalette.live
-                                    : MarkovPalette.switchOff
-                            )
-                            .frame(width: 18, height: 18)
+                        if supervisor.hasNetworkError {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(MarkovPalette.danger)
+                        } else {
+                            Circle()
+                                .fill(
+                                    supervisor.isAgentServiceStopped
+                                        ? MarkovPalette.switchOff
+                                        : MarkovPalette.live
+                                )
+                                .frame(width: 18, height: 18)
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -123,9 +345,11 @@ public struct ConnectionTabView: View {
                     MarkovCapsuleButton(
                         supervisor.isTestingConnection
                             ? L10n.tr(lang, ru: "Проверка…", en: "Testing…")
-                            : L10n.tr(lang, ru: "Проверить связь", en: "Test connection"),
-                        role: .secondary,
-                        minWidth: 128,
+                            : (supervisor.hasNetworkError
+                                ? L10n.tr(lang, ru: "Повторить", en: "Retry")
+                                : L10n.tr(lang, ru: "Проверить связь", en: "Test connection")),
+                        role: supervisor.hasNetworkError ? .primary : .secondary,
+                        minWidth: supervisor.hasNetworkError ? 104 : 128,
                         isDisabled: supervisor.isTestingConnection
                     ) {
                         Task {
@@ -263,15 +487,16 @@ public struct ConnectionTabView: View {
         // 3. Section: `Работа в фоне` + trailing `Остановить агент…` / `Запустить агент`
         MarkovSectionHeader(L10n.tr(lang, ru: "Работа в фоне", en: "Background activity")) {
             Button {
-                if supervisor.isEngineRunning || supervisor.acceptingTasks {
+                if !supervisor.isAgentServiceStopped {
                     onRequestStopAgent()
                 } else {
+                    supervisor.isAgentServiceStopped = false
                     supervisor.acceptingTasks = true
                     Task { await supervisor.startEngine() }
                 }
             } label: {
                 Text(
-                    (supervisor.isEngineRunning || supervisor.acceptingTasks)
+                    !supervisor.isAgentServiceStopped
                         ? L10n.tr(lang, ru: "Остановить агент…", en: "Stop agent…")
                         : L10n.tr(lang, ru: "Запустить агент", en: "Start agent")
                 )
@@ -290,24 +515,31 @@ public struct ConnectionTabView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(MarkovPalette.ink)
                         Text(
-                            supervisor.acceptingTasks
-                                ? L10n.tr(
-                                    lang,
-                                    ru: "Агент ожидает тесты из рабочего пространства.",
-                                    en: "Awaiting test runs from your workspace."
-                                )
-                                : L10n.tr(
-                                    lang,
-                                    ru: "Приём новых тестов приостановлен.",
-                                    en: "Task intake is currently paused."
-                                )
+                            supervisor.isAgentServiceStopped
+                                ? L10n.tr(lang, ru: "Сначала запустите агент.", en: "Start the agent service first.")
+                                : (supervisor.hasNetworkError
+                                    ? L10n.tr(lang, ru: "Ожидаем восстановления связи.", en: "Waiting for connection to recover.")
+                                    : (supervisor.acceptingTasks
+                                        ? L10n.tr(
+                                            lang,
+                                            ru: "Агент ожидает тесты из рабочего пространства.",
+                                            en: "Awaiting test runs from your workspace."
+                                        )
+                                        : L10n.tr(
+                                            lang,
+                                            ru: "Приём новых тестов приостановлен.",
+                                            en: "Task intake is currently paused."
+                                        )))
                         )
                         .font(.system(size: 12))
                         .foregroundStyle(MarkovPalette.sub)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    MarkovGlassSwitch(isOn: $supervisor.acceptingTasks)
+                    MarkovGlassSwitch(
+                        isOn: $supervisor.acceptingTasks,
+                        isDisabled: supervisor.isAgentServiceStopped
+                    )
                 }
                 .frame(height: 46)
 
@@ -368,12 +600,28 @@ public struct ConnectionTabView: View {
                                     supervisor.deviceDiscovery.requestScreenCapturePermission()
                                 }
                                 supervisor.liveMirrorEnabled = enabled
+                                BroadcastHUDController.shared.syncVisibility(supervisor: supervisor)
                             }
                         )
                     )
                 }
                 .frame(height: 46)
             }
+        }
+
+        // Bottom state pill (`2.04 Нет сети` / `2.08 Агент остановлен`)
+        if supervisor.hasNetworkError {
+            MarkovStatusPill(
+                L10n.tr(lang, ru: "Сеть недоступна · задачи не принимаются", en: "Network unavailable · tasks paused"),
+                tone: .danger,
+                height: 26
+            )
+        } else if supervisor.isAgentServiceStopped {
+            MarkovStatusPill(
+                L10n.tr(lang, ru: "Агент остановлен", en: "Agent stopped"),
+                tone: .blue,
+                height: 26
+            )
         }
     }
 
@@ -929,7 +1177,17 @@ public struct ConnectionTabView: View {
     // MARK: - Helpers
 
     private var serverLatencySubtitle: String {
+        if supervisor.hasNetworkError {
+            return L10n.tr(
+                lang,
+                ru: "Нет связи с сервером · проверьте адрес или сеть",
+                en: "No connection to server · check address or network"
+            )
+        }
         let ms = supervisor.latencyMs ?? 14
+        if supervisor.isAgentServiceStopped {
+            return L10n.tr(lang, ru: "Ответ сервера \(ms) мс · служба остановлена", en: "Server response \(ms) ms · service stopped")
+        }
         if !supervisor.acceptingTasks {
             return L10n.tr(lang, ru: "Приём новых тестов приостановлен", en: "New task intake paused")
         }

@@ -94,10 +94,23 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
     public let rawJSON: String?
 }
 
+public struct LastRunSummary: Sendable {
+    public enum Outcome: String, Sendable {
+        case passed
+        case failed
+        case cancelled
+    }
+
+    public let outcome: Outcome
+    public let goal: String
+    public let completedSteps: Int
+    public let totalSteps: Int
+}
+
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.8"
+    public static let appVersion = "0.16.9"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -137,13 +150,42 @@ public final class EngineSupervisor {
     // Transient inline toast feedback (`Ключ скопирован`, `Адрес скопирован`, `ID скопирован`)
     public var transientFeedbackMessage: String? = nil
 
-    // Floating stream indicator visibility (`4.18` / `6.07`)
+    // Floating stream indicator visibility (`4.18` / `6.07` / `6.20`)
     public var isBroadcastIndicatorHidden: Bool = false
+    public var activeBroadcastDeviceName: String? = nil
+
+    // Edge states (`2.04 Нет сети`, `2.08 Агент остановлен`, `6.13–6.16 Итог прогона`)
+    public var hasNetworkError: Bool = false
+    public var isAgentServiceStopped: Bool = false
+    public var activeStepActionSummary: String? = nil
+    public var lastRunSummary: LastRunSummary? = nil
+
+    public var isBroadcastStreamingActive: Bool {
+        liveMirrorEnabled && (activeBroadcastDeviceName != nil || simMirrorManagedActive || (activeRunId != nil && deviceDiscovery.screenCaptureGranted))
+    }
+
+    public func startBroadcastStream(deviceName: String) {
+        activeBroadcastDeviceName = deviceName
+        isBroadcastIndicatorHidden = false
+        liveMirrorEnabled = true
+        BroadcastHUDController.shared.syncVisibility(supervisor: self)
+    }
+
+    public func stopBroadcastStream() {
+        activeBroadcastDeviceName = nil
+        isBroadcastIndicatorHidden = false
+        if activeRunId == nil {
+            liveMirrorEnabled = false
+        }
+        stopSimMirror()
+        BroadcastHUDController.shared.syncVisibility(supervisor: self)
+    }
 
     public var acceptingTasks: Bool = true {
         didSet {
             UserDefaults.standard.set(acceptingTasks, forKey: Self.acceptingTasksKey)
             if acceptingTasks {
+                isAgentServiceStopped = false
                 if isPaired && !isEngineRunning {
                     Task { await startEngine() }
                 }
@@ -596,6 +638,7 @@ public final class EngineSupervisor {
                         self.latencyMs = ms
                         self.lastHeartbeat = Date()
                         self.isConnected = true
+                        self.hasNetworkError = false
                         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                            let wsName = json["workspace_name"] as? String ?? json["workspace"] as? String,
                            !wsName.isEmpty {
@@ -624,6 +667,7 @@ public final class EngineSupervisor {
             } catch {
                 if path == candidatePaths.last {
                     self.isConnected = false
+                    self.hasNetworkError = true
                     self.connectionStatusDetail = L10n.tr(
                         language,
                         ru: "Сервер недоступен — проверьте адрес или сеть",
@@ -1136,6 +1180,8 @@ public final class EngineSupervisor {
                 ?? (json["message"] as? String)
                 ?? (json["event_type"] as? String)
                 ?? eventType
+            self.activeStepActionSummary = action
+            BroadcastHUDController.shared.syncVisibility(supervisor: self)
             appendLog(
                 source: .agent,
                 level: .info,
@@ -1146,6 +1192,17 @@ public final class EngineSupervisor {
         case "run_finished", "run_completed", "run_failed", "run_cancelled":
             let finishedId = self.activeRunId ?? (json["run_id"] as? String) ?? ""
             let lvl: ConsoleLogEntry.Level = eventType == "run_failed" ? .error : .success
+            let outcome: LastRunSummary.Outcome = {
+                if eventType == "run_failed" { return .failed }
+                if eventType == "run_cancelled" { return .cancelled }
+                return .passed
+            }()
+            self.lastRunSummary = LastRunSummary(
+                outcome: outcome,
+                goal: self.activeRunGoal ?? L10n.tr(language, ru: "Автоматический прогон", en: "Automated test run"),
+                completedSteps: max(self.currentStep, 1),
+                totalSteps: max(self.totalEstimatedSteps, max(self.currentStep, 1))
+            )
             appendLog(
                 source: .agent,
                 level: lvl,
@@ -1154,10 +1211,15 @@ public final class EngineSupervisor {
             )
             self.activeRunId = nil
             self.activeRunGoal = nil
+            self.activeStepActionSummary = nil
             self.lifecycleState = self.isEngineRunning ? .online : .offline
+            BroadcastHUDController.shared.syncVisibility(supervisor: self)
 
         case "error", "heartbeat_error":
             let msg = (json["error"] as? String) ?? (json["message"] as? String) ?? rawLine
+            if eventType == "heartbeat_error" {
+                self.hasNetworkError = true
+            }
             appendLog(source: .agent, level: .error, message: msg, rawJSON: rawLine)
 
         default:

@@ -33,6 +33,25 @@ public final class MarkovAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let sup = AppRuntimeHolder.shared.supervisor
+        if sup.activeRunId != nil {
+            let alert = NSAlert()
+            alert.messageText = L10n.tr(sup.language, ru: "Завершить Марков Агент?", en: "Quit Markov Agent?")
+            alert.informativeText = L10n.tr(
+                sup.language,
+                ru: "Активный прогон будет отменён. Трансляция и приём новых задач прекратятся.",
+                en: "The active test run will be cancelled. Streaming and task intake will stop."
+            )
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: L10n.tr(sup.language, ru: "Завершить агент", en: "Quit Agent"))
+            alert.addButton(withTitle: L10n.tr(sup.language, ru: "Отмена", en: "Cancel"))
+            let resp = alert.runModal()
+            return resp == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        }
+        return .terminateNow
+    }
+
     public func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppRuntimeHolder.shared.supervisor.terminateAllSynchronously()
@@ -246,35 +265,44 @@ private enum UISnapshotDumper {
             win.close()
         }
 
-        // 1. 1.01 First-Run Unpaired (Light)
+        // 1. 1.01 First-Run Unpaired (Light & Dark)
         sup.runnerToken = ""
         sup.isEngineRunning = false
         sup.acceptingTasks = false
         sup.showInlineSettings = false
         sup.selectedTab = .connection
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_1_01_onboarding_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_1_01_onboarding_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0169_1_01_onboarding_dark.png")
 
-        // 2. 2.01 Paired Connection (Light & Dark)
+        // 2. 2.01 Paired Connection (Light & Dark) + 2.04 Offline + 2.08 Stopped
         sup.runnerToken = savedToken.isEmpty ? "mkv_live_demo9f41e1bb8a4c" : savedToken
         sup.isEngineRunning = true
         sup.acceptingTasks = true
+        sup.isAgentServiceStopped = false
+        sup.hasNetworkError = false
         sup.lifecycleState = .online
         sup.latencyMs = 14
         sup.liveMirrorEnabled = false
         sup.selectedTab = .connection
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_2_01_connection_light.png")
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0168_2_01_connection_dark.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_2_01_connection_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0169_2_01_connection_dark.png")
 
-        // 3. 3.01 Mode & Models (Light)
+        sup.hasNetworkError = true
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_2_04_offline_light.png")
+        sup.hasNetworkError = false
+
+        // 3. 3.01 Mode & Models (Light & Dark)
         sup.selectedProfile = .fullAI
         sup.selectedTab = .models
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_3_01_models_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_3_01_models_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0169_3_01_models_dark.png")
 
-        // 4. 4.01 Simulators (Light)
+        // 4. 4.01 Simulators (Light & Dark)
         sup.selectedTab = .devices
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_4_01_simulators_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_4_01_simulators_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0169_4_01_simulators_dark.png")
 
-        // 5. 5.01 Event Log (Light)
+        // 5. 5.01 Event Log (Light & Dark)
         sup.clearLogs()
         sup.appendLog(source: .agent, level: .info, message: "Начат тест «Перевод 1 000 ₽»")
         sup.appendLog(source: .mirror, level: .info, message: "Подключено окно iPhone 18 Pro · 58 кадров/с")
@@ -285,9 +313,10 @@ private enum UISnapshotDumper {
         sup.appendLog(source: .llama, level: .info, message: "Шаг 15 · ввод суммы 1 000 ₽ · 450 мс")
         sup.appendLog(source: .agent, level: .info, message: "Шаг 15 · проверка суммы завершена")
         sup.selectedTab = .console
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_5_01_eventlog_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_5_01_eventlog_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0169_5_01_eventlog_dark.png")
 
-        // 6. 6.01 & 6.07 MenuBarExtra Popover (Idle & Active Run)
+        // 6. 6.01, 6.07, 6.20, 6.23 (MenuBar Popover + Floating Broadcast HUD + Active Run in Window in Light & Dark)
         renderWindow(
             MenuBarPopoverView(supervisor: sup)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -295,13 +324,23 @@ private enum UISnapshotDumper {
                 .padding(16),
             size: NSSize(width: 416, height: 536),
             appearanceName: .aqua,
-            filename: "v0168_6_01_popover_idle_light.png"
+            filename: "v0169_6_01_popover_idle_light.png"
+        )
+        renderWindow(
+            MenuBarPopoverView(supervisor: sup)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(MarkovPalette.edge, lineWidth: 1))
+                .padding(16),
+            size: NSSize(width: 416, height: 536),
+            appearanceName: .darkAqua,
+            filename: "v0169_6_01_popover_idle_dark.png"
         )
 
-        sup.activeRunId = "run_demo_14"
+        sup.activeRunId = "run_demo_15"
         sup.activeRunGoal = "Перевод 1 000 ₽ между счетами"
         sup.activeSimulator = "iPhone 18 Pro"
-        sup.currentStep = 14
+        sup.activeStepActionSummary = "Gemma 4 · сумма проверена"
+        sup.currentStep = 15
         sup.totalEstimatedSteps = 30
         sup.screensFound = 8
         sup.liveMirrorEnabled = true
@@ -311,14 +350,28 @@ private enum UISnapshotDumper {
                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(MarkovPalette.edge, lineWidth: 1))
                 .padding(16),
             size: NSSize(width: 416, height: 548),
-            appearanceName: .aqua,
-            filename: "v0168_6_07_popover_run_light.png"
+            appearanceName: .darkAqua,
+            filename: "v0169_6_07_popover_run_dark.png"
+        )
+
+        // 6.23 Active Run in Main Window
+        sup.selectedTab = .connection
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_6_23_run_window_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0169_6_23_run_window_dark.png")
+
+        // 6.20 Floating Broadcast Pill
+        renderWindow(
+            BroadcastFloatingPillView(supervisor: sup).padding(12),
+            size: NSSize(width: 306, height: 142),
+            appearanceName: .darkAqua,
+            filename: "v0169_6_20_broadcast_hud_dark.png"
         )
         sup.activeRunId = nil
 
-        // 7. 7.01 Inline Settings (Light)
+        // 7. 7.01 Inline Settings (Light & Dark)
         sup.showInlineSettings = true
-        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0168_7_01_settings_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .aqua, filename: "v0169_7_01_settings_light.png")
+        renderWindow(ControlCenterView(supervisor: sup), size: NSSize(width: 960, height: 656), appearanceName: .darkAqua, filename: "v0169_7_01_settings_dark.png")
 
         // Restore persisted user defaults untouched
         sup.runnerToken = savedToken

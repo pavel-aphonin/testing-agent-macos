@@ -26,8 +26,8 @@ public struct DevicesTabView: View {
     @State private var searchQuery: String = ""
     @State private var bootedOnly: Bool = false
     @State private var selectedSegment: DevicePlatformSegment = .all
-    @State private var streamingDeviceName: String? = nil
     @State private var pendingStreamDeviceName: String? = nil
+    @State private var inspectedDevice: UnifiedDeviceItem? = nil
     @State private var bootingDeviceID: String? = nil
 
     public init(supervisor: EngineSupervisor) {
@@ -184,8 +184,7 @@ public struct DevicesTabView: View {
                                 L10n.tr(lang, ru: "Остановить эфир", en: "Stop stream"),
                                 role: .secondary
                             ) {
-                                streamingDeviceName = nil
-                                supervisor.liveMirrorEnabled = false
+                                supervisor.stopBroadcastStream()
                             }
                         }
                         .padding(.horizontal, 16)
@@ -303,8 +302,7 @@ public struct DevicesTabView: View {
                             discovery.requestScreenCapturePermission()
                         }
                         if discovery.screenCaptureGranted {
-                            streamingDeviceName = targetDev
-                            supervisor.liveMirrorEnabled = true
+                            supervisor.startBroadcastStream(deviceName: targetDev)
                             supervisor.appendLog(
                                 source: .mirror,
                                 level: .success,
@@ -315,6 +313,73 @@ public struct DevicesTabView: View {
                     }
                 }
             }
+
+            // `4.14 Полный идентификатор` Device Details Modal
+            if let dev = inspectedDevice {
+                MarkovModalDialog(
+                    title: dev.name,
+                    width: 408,
+                    onDismiss: { inspectedDevice = nil }
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(
+                            dev.isBooted
+                                ? L10n.tr(
+                                    lang,
+                                    ru: "\(dev.osLabel) · запущен · \(supervisor.workspaceName)",
+                                    en: "\(dev.osLabel) · booted · \(supervisor.workspaceName)"
+                                )
+                                : L10n.tr(
+                                    lang,
+                                    ru: "\(dev.osLabel) · выключен",
+                                    en: "\(dev.osLabel) · shutdown"
+                                )
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+
+                        Text(dev.fullIdentifier)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundStyle(MarkovPalette.ink)
+                            .textSelection(.enabled)
+
+                        MarkovCapsuleButton(
+                            dev.isAndroid
+                                ? L10n.tr(lang, ru: "Копировать AVD", en: "Copy AVD")
+                                : L10n.tr(lang, ru: "Копировать UDID", en: "Copy UDID"),
+                            role: .secondary
+                        ) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(dev.fullIdentifier, forType: .string)
+                            supervisor.flashFeedback(L10n.tr(lang, ru: "ID скопирован", en: "ID copied"))
+                        }
+                    }
+                } actionsContent: {
+                    MarkovCapsuleButton(L10n.tr(lang, ru: "Закрыть", en: "Close"), role: .secondary) {
+                        inspectedDevice = nil
+                    }
+                    MarkovCapsuleButton(
+                        dev.isBooted
+                            ? L10n.tr(lang, ru: "Показать окно", en: "Show window")
+                            : L10n.tr(lang, ru: "Запустить", en: "Boot"),
+                        role: .primary
+                    ) {
+                        let selected = dev
+                        inspectedDevice = nil
+                        if selected.isBooted {
+                            if let simAppURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iphonesimulator") {
+                                NSWorkspace.shared.open(simAppURL)
+                            }
+                        } else if let sim = selected.simulatorRef {
+                            bootingDeviceID = selected.id
+                            Task {
+                                await discovery.bootSimulator(sim)
+                                bootingDeviceID = nil
+                            }
+                        }
+                    }
+                }
+            }
         }
         .onAppear {
             discovery.screenCaptureGranted = CGPreflightScreenCaptureAccess()
@@ -322,7 +387,7 @@ public struct DevicesTabView: View {
     }
 
     private var activeStreamDeviceTitle: String? {
-        if let name = streamingDeviceName {
+        if let name = supervisor.activeBroadcastDeviceName {
             return name
         }
         if discovery.simMirrorActive && supervisor.liveMirrorEnabled {
@@ -349,11 +414,7 @@ public struct DevicesTabView: View {
             }
 
             Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(item.fullIdentifier, forType: .string)
-                supervisor.flashFeedback(
-                    L10n.tr(lang, ru: "ID скопирован: \(shortID)", en: "ID copied: \(shortID)")
-                )
+                inspectedDevice = item
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(item.name)  ·  \(item.osLabel)")
@@ -373,7 +434,7 @@ public struct DevicesTabView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
-            .help(L10n.tr(lang, ru: "Нажмите, чтобы скопировать полный идентификатор", en: "Click to copy full identifier"))
+            .help(L10n.tr(lang, ru: "Показать полный идентификатор устройства", en: "Show full device identifier"))
 
             if item.isBooted {
                 MarkovStatusPill(L10n.tr(lang, ru: "Запущен", en: "Booted"), tone: .positive)

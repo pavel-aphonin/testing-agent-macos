@@ -285,7 +285,6 @@ public struct ControlCenterView: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
-        .focusable()
         .focusEffect(cornerRadius: 8)
         .accessibilityLabel(badge != nil ? "\(tab.title(lang)), \(badge!)" : tab.title(lang))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -389,14 +388,15 @@ public struct ControlCenterView: View {
             }
 
             dropdownRow(
-                title: supervisor.isEngineRunning
+                title: !supervisor.isAgentServiceStopped
                     ? L10n.tr(lang, ru: "Остановить агент…", en: "Stop agent…")
                     : L10n.tr(lang, ru: "Запустить агент", en: "Start agent")
             ) {
                 showWorkspaceActionsMenu = false
-                if supervisor.isEngineRunning {
+                if !supervisor.isAgentServiceStopped {
                     showStopAgentConfirm = true
                 } else {
+                    supervisor.isAgentServiceStopped = false
                     supervisor.acceptingTasks = true
                     Task { await supervisor.startEngine() }
                 }
@@ -673,6 +673,7 @@ public struct ControlCenterView: View {
                 showStopAgentConfirm = false
             }
             MarkovCapsuleButton(L10n.tr(lang, ru: "Остановить агент", en: "Stop Agent"), role: .delete) {
+                supervisor.isAgentServiceStopped = true
                 supervisor.acceptingTasks = false
                 supervisor.stopEngine()
                 showStopAgentConfirm = false

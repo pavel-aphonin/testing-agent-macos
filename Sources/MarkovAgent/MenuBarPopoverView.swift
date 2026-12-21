@@ -7,6 +7,7 @@ public struct MenuBarPopoverView: View {
     @Environment(\.accessibilityReduceTransparency) private var sysReduceTransparency
     @State private var showMenuOOMWarning: Bool = false
     @State private var showStopRunConfirm: Bool = false
+    @State private var showQuitDuringRunConfirm: Bool = false
 
     public init(supervisor: EngineSupervisor) {
         self.supervisor = supervisor
@@ -97,6 +98,12 @@ public struct MenuBarPopoverView: View {
         } else if !isPaired {
             pillTitle = L10n.tr(lang, ru: "Не подключён", en: "Unpaired")
             pillTone = .neutral
+        } else if supervisor.hasNetworkError {
+            pillTitle = L10n.tr(lang, ru: "Нет связи", en: "Offline")
+            pillTone = .danger
+        } else if supervisor.isAgentServiceStopped {
+            pillTitle = L10n.tr(lang, ru: "Остановлен", en: "Stopped")
+            pillTone = .neutral
         } else if !supervisor.acceptingTasks {
             pillTitle = L10n.tr(lang, ru: "Пауза", en: "Paused")
             pillTone = .warning
@@ -131,42 +138,71 @@ public struct MenuBarPopoverView: View {
         .frame(height: 42)
     }
 
-    // MARK: - 2A. Idle Queue Card (`6.01 Ожидание`)
+    // MARK: - 2A. Idle Queue Card (`6.01 Ожидание` / `6.13 Тест пройден` / `6.14 Прогон не пройден`)
 
     private var idleQueueCard: some View {
         let filesCount = supervisor.modelManager.installedFilesBySpecID.count
 
         return MarkovCardSurface(horizontalPadding: 14, verticalPadding: 12) {
             VStack(alignment: .leading, spacing: 9) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(
-                        !supervisor.isPaired
-                            ? L10n.tr(lang, ru: "Требуется подключение", en: "Connection required")
-                            : (supervisor.acceptingTasks
-                                ? L10n.tr(lang, ru: "Ожидание задач", en: "Awaiting tasks")
-                                : L10n.tr(lang, ru: "Приём приостановлен", en: "Intake paused"))
-                    )
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(MarkovPalette.ink)
+                if let last = supervisor.lastRunSummary, supervisor.isPaired {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(lastOutcomeHeadline(last.outcome))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(lastOutcomeColor(last.outcome))
+
+                        Text(last.goal)
+                            .font(.system(size: 12))
+                            .foregroundStyle(MarkovPalette.sub)
+                            .lineLimit(1)
+                    }
 
                     Text(
                         L10n.tr(
                             lang,
-                            ru: "Очередь пуста · \(filesCount) файлов установлено",
-                            en: "Queue empty · \(filesCount) model files installed"
+                            ru: "Выполнено \(last.completedSteps) из \(last.totalSteps)",
+                            en: "Completed \(last.completedSteps) of \(last.totalSteps)"
                         )
                     )
                     .font(.system(size: 12))
                     .foregroundStyle(MarkovPalette.sub)
-                }
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(
+                            !supervisor.isPaired
+                                ? L10n.tr(lang, ru: "Требуется подключение", en: "Connection required")
+                                : (supervisor.hasNetworkError
+                                    ? L10n.tr(lang, ru: "Связь потеряна", en: "Connection lost")
+                                    : (supervisor.isAgentServiceStopped
+                                        ? L10n.tr(lang, ru: "Агент остановлен", en: "Agent stopped")
+                                        : (supervisor.acceptingTasks
+                                            ? L10n.tr(lang, ru: "Ожидание задач", en: "Awaiting tasks")
+                                            : L10n.tr(lang, ru: "Приём приостановлен", en: "Intake paused"))))
+                        )
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(supervisor.hasNetworkError ? MarkovPalette.danger : MarkovPalette.ink)
 
-                Text(
-                    supervisor.isPaired
-                        ? L10n.tr(lang, ru: "Готов к приёму прогонов", en: "Ready for incoming test runs")
-                        : L10n.tr(lang, ru: "Откройте главное окно для сопряжения Mac", en: "Open main window to pair this Mac")
-                )
-                .font(.system(size: 12))
-                .foregroundStyle(MarkovPalette.sub)
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Очередь пуста · \(L10n.pluralRU(filesCount, one: "файл установлен", few: "файла установлено", many: "файлов установлено"))",
+                                en: "Queue empty · \(filesCount) model files installed"
+                            )
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                    }
+
+                    Text(
+                        supervisor.isPaired
+                            ? (supervisor.hasNetworkError
+                                ? L10n.tr(lang, ru: "Проверьте интернет или адрес сервера", en: "Check network or server URL")
+                                : L10n.tr(lang, ru: "Готов к приёму прогонов", en: "Ready for incoming test runs"))
+                            : L10n.tr(lang, ru: "Откройте главное окно для сопряжения Mac", en: "Open main window to pair this Mac")
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(MarkovPalette.sub)
+                }
 
                 HStack {
                     MarkovCapsuleButton(
@@ -247,6 +283,12 @@ public struct MenuBarPopoverView: View {
                     }
                     MarkovCapsuleButton(L10n.tr(lang, ru: "Остановить", en: "Stop"), role: .delete) {
                         showStopRunConfirm = false
+                        supervisor.lastRunSummary = LastRunSummary(
+                            outcome: .cancelled,
+                            goal: supervisor.activeRunGoal ?? L10n.tr(lang, ru: "Тестовый прогон", en: "Test run"),
+                            completedSteps: supervisor.currentStep,
+                            totalSteps: max(supervisor.totalEstimatedSteps, max(supervisor.currentStep, 1))
+                        )
                         supervisor.stopActiveRun()
                     }
                 }
@@ -437,24 +479,77 @@ public struct MenuBarPopoverView: View {
 
                 MarkovHairlineDivider()
 
-                Button {
-                    NSApplication.shared.terminate(nil)
-                } label: {
-                    HStack {
-                        Text(L10n.tr(lang, ru: "Завершить Марков Агент", en: "Quit Markov Agent"))
-                            .font(.system(size: 13))
+                if showQuitDuringRunConfirm {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L10n.tr(lang, ru: "Завершить Марков Агент?", en: "Quit Markov Agent?"))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(MarkovPalette.ink)
-                        Spacer()
-                        Text("⌘Q")
-                            .font(.system(size: 12))
-                            .foregroundStyle(MarkovPalette.sub)
+
+                        Text(
+                            L10n.tr(
+                                lang,
+                                ru: "Активный прогон будет отменён. Трансляция и приём новых задач прекратятся.",
+                                en: "The active run will be cancelled. Streaming and task intake will stop."
+                            )
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(MarkovPalette.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        HStack {
+                            Spacer()
+                            MarkovCapsuleButton(L10n.tr(lang, ru: "Отмена", en: "Cancel"), role: .secondary) {
+                                showQuitDuringRunConfirm = false
+                            }
+                            MarkovCapsuleButton(L10n.tr(lang, ru: "Завершить агент", en: "Quit Agent"), role: .delete) {
+                                NSApplication.shared.terminate(nil)
+                            }
+                        }
                     }
-                    .frame(height: 32)
-                    .contentShape(Rectangle())
+                    .padding(.vertical, 4)
+                } else {
+                    Button {
+                        if supervisor.activeRunId != nil {
+                            showQuitDuringRunConfirm = true
+                        } else {
+                            NSApplication.shared.terminate(nil)
+                        }
+                    } label: {
+                        HStack {
+                            Text(L10n.tr(lang, ru: "Завершить Марков Агент", en: "Quit Markov Agent"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(MarkovPalette.ink)
+                            Spacer()
+                            Text("⌘Q")
+                                .font(.system(size: 12))
+                                .foregroundStyle(MarkovPalette.sub)
+                        }
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("q", modifiers: .command)
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut("q", modifiers: .command)
             }
+        }
+    }
+
+    private func lastOutcomeHeadline(_ outcome: LastRunSummary.Outcome) -> String {
+        switch outcome {
+        case .passed:
+            return L10n.tr(lang, ru: "Тест пройден", en: "Test passed")
+        case .failed:
+            return L10n.tr(lang, ru: "Прогон не пройден", en: "Run failed")
+        case .cancelled:
+            return L10n.tr(lang, ru: "Прогон отменён", en: "Run cancelled")
+        }
+    }
+
+    private func lastOutcomeColor(_ outcome: LastRunSummary.Outcome) -> Color {
+        switch outcome {
+        case .passed: return MarkovPalette.green
+        case .failed: return MarkovPalette.danger
+        case .cancelled: return MarkovPalette.sub
         }
     }
 }
