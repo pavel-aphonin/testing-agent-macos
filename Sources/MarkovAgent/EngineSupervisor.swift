@@ -97,7 +97,7 @@ public struct ConsoleLogEntry: Identifiable, Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.4"
+    public static let appVersion = "0.16.5"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
