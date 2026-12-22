@@ -4,19 +4,34 @@ import Security
 public enum KeychainStore {
     private static let service = "ai.markov.agent.desktop"
     private static let tokenAccount = "runner_token"
+    private static let openAIAccount = "openai_demo_key"
+
+    public static func savePersonalKey(_ value: String) -> Bool {
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key.hasPrefix("sk-"), key.count > 15, !key.contains(where: { $0.isWhitespace }) else { return false }
+        return save(key, account: openAIAccount)
+    }
+
+    public static func removePersonalKey() -> Bool {
+        delete(account: openAIAccount)
+    }
 
     @discardableResult
     public static func saveRunnerToken(_ token: String) -> Bool {
+        save(token, account: tokenAccount)
+    }
+
+    private static func save(_ token: String, account: String) -> Bool {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
-            deleteRunnerToken()
+            _ = delete(account: account)
             return false
         }
 
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: tokenAccount
+            kSecAttrAccount as String: account
         ]
 
         let attributesToUpdate: [String: Any] = [
@@ -31,7 +46,7 @@ public enum KeychainStore {
         if updateStatus == errSecItemNotFound {
             var addQuery = baseQuery
             addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            addQuery[kSecAttrAccessible as String] = account == openAIAccount ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlock
             let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
             return addStatus == errSecSuccess
         }
@@ -61,10 +76,14 @@ public enum KeychainStore {
 
     @discardableResult
     public static func deleteRunnerToken() -> Bool {
+        delete(account: tokenAccount)
+    }
+
+    private static func delete(account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: tokenAccount
+            kSecAttrAccount as String: account
         ]
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound

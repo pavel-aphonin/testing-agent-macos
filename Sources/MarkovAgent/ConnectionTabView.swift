@@ -7,6 +7,9 @@ public struct ConnectionTabView: View {
     public var onRequestStopAgent: () -> Void
     public var onRequestUnpairMac: () -> Void
 
+    @State private var personalKey = ""
+    @State private var keyIssue = false
+    @AppStorage("markov.offerBYOK") private var hasPersonalKey = false
     @State private var revealToken: Bool = false
     @State private var showManualSetup: Bool = false
     @State private var manualTokenDraft: String = ""
@@ -56,6 +59,39 @@ public struct ConnectionTabView: View {
 
     private var lang: AppLanguage { supervisor.language }
 
+    private var personalModelSettings: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L10n.tr(lang, ru: "Свой ключ OpenAI", en: "Your OpenAI key")).font(.headline)
+                Text(L10n.tr(lang,
+                    ru: "Ключ хранится в Связке ключей этого Mac. После перезапуска агент спросит разрешение перед каждым локальным демо. Запросы оплачиваются с вашего счёта OpenAI.",
+                    en: "The key stays in this Mac’s Keychain. After restart, the agent asks before each local demo. OpenAI bills your account."))
+                    .font(.caption).foregroundStyle(.secondary)
+                if hasPersonalKey {
+                    Label(L10n.tr(lang, ru: "Ключ сохранён", en: "Key saved"), systemImage: "key.fill")
+                    Button(L10n.tr(lang, ru: "Удалить ключ", en: "Remove key"), role: .destructive) {
+                        keyIssue = !KeychainStore.removePersonalKey()
+                        if !keyIssue { hasPersonalKey = false }
+                    }
+                } else {
+                    HStack {
+                        SecureField("sk-…", text: $personalKey)
+                            .accessibilityLabel(L10n.tr(lang, ru: "Ключ API OpenAI", en: "OpenAI API key"))
+                        Button(L10n.tr(lang, ru: "Сохранить", en: "Save")) {
+                            keyIssue = !KeychainStore.savePersonalKey(personalKey)
+                            personalKey = ""
+                            if !keyIssue { hasPersonalKey = true }
+                        }.disabled(personalKey.isEmpty)
+                    }
+                }
+                if keyIssue {
+                    Text(L10n.tr(lang, ru: "Проверьте формат ключа и доступ к Связке ключей.", en: "Check the key format and Keychain access."))
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.onDisappear { personalKey = "" }
+    }
+
     public var body: some View {
         ZStack {
             ScrollView {
@@ -65,6 +101,14 @@ public struct ConnectionTabView: View {
                             activeRunInWindowContent
                         } else {
                             pairedConnectionContent
+                            personalModelSettings
+                            Toggle(L10n.tr(lang, ru: "Только локальные демо", en: "Local demos only"),
+                                   isOn: $supervisor.localDemoOnly)
+                            Text(L10n.tr(lang,
+                                ru: "После перезапуска агент будет принимать задания только с этого Mac. В ожидании он не опрашивает сервер.",
+                                en: "After restart, the agent will only accept jobs from this Mac and will stop polling while idle."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     } else {
                         unpairedOnboardingContent

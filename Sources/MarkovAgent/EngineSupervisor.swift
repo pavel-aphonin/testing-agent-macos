@@ -110,7 +110,7 @@ public struct LastRunSummary: Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.10"
+    public static let appVersion = "0.16.11"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -179,6 +179,10 @@ public final class EngineSupervisor {
         }
         stopSimMirror()
         BroadcastHUDController.shared.syncVisibility(supervisor: self)
+    }
+
+    public var localDemoOnly: Bool = UserDefaults.standard.bool(forKey: "markov.localDemoOnly") {
+        didSet { UserDefaults.standard.set(localDemoOnly, forKey: "markov.localDemoOnly") }
     }
 
     public var acceptingTasks: Bool = true {
@@ -931,20 +935,20 @@ public final class EngineSupervisor {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: resolved.pythonBin)
-        proc.currentDirectoryURL = URL(fileURLWithPath: explorerDir)
+        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ai.markov.agent.macos", isDirectory: true)
+        try? fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        proc.currentDirectoryURL = cacheDir
 
         let tokenClean = runnerToken.trimmingCharacters(in: .whitespacesAndNewlines)
         if fm.fileExists(atPath: macAgentFile) {
-            var args = [
+            let args = [
                 "-m", "explorer.mac_agent",
                 "--backend-url", normalizedServerURL,
                 "--profile", selectedProfile.rawValue,
                 "--llm-url", "http://127.0.0.1:8080",
                 "--json-events"
             ]
-            if !tokenClean.isEmpty {
-                args.append(contentsOf: ["--token", tokenClean])
-            }
             proc.arguments = args
         } else if fm.fileExists(atPath: workerFile) {
             appendLog(
@@ -970,9 +974,13 @@ public final class EngineSupervisor {
         env["BACKEND_URL"] = normalizedServerURL
         env["MARKOV_BACKEND_URL"] = normalizedServerURL
         env["MARKOV_PROFILE"] = selectedProfile.rawValue
+        env["MARKOV_OFFER_BYOK"] = UserDefaults.standard.bool(forKey: "markov.offerBYOK") ? "1" : "0"
+        env["MARKOV_BYOK_EN"] = language == .en ? "1" : "0"
+        env["TA_LOCAL_DEMO_ONLY"] = localDemoOnly ? "1" : "0"
         env["MARKOV_RUNNER_NAME"] = runnerName
         env["LLM_BASE_URL"] = "http://127.0.0.1:8080"
         if !tokenClean.isEmpty {
+            env["TA_WORKER_TOKEN"] = tokenClean
             env["WORKER_TOKEN"] = tokenClean
             env["MARKOV_RUNNER_TOKEN"] = tokenClean
         }
