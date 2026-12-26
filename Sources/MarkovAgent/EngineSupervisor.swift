@@ -110,7 +110,7 @@ public struct LastRunSummary: Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.16.11"
+    public static let appVersion = "0.16.12"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -267,6 +267,7 @@ public final class EngineSupervisor {
 
     private var agentProcess: Process?
     private var llamaProcess: Process?
+    private var perceptionProcess: Process?
     private var simMirrorProcess: Process?
     private var heartbeatTask: Task<Void, Never>?
     private var hardwareRefreshTask: Task<Void, Never>?
@@ -785,6 +786,9 @@ public final class EngineSupervisor {
 
         if selectedProfile.requiresLLM {
             await ensureLlamaServerIfNeeded()
+            if selectedProfile == .fullAI {
+                await ensurePerceptionServerIfNeeded()
+            }
         } else {
             appendLog(
                 source: .system,
@@ -830,6 +834,43 @@ public final class EngineSupervisor {
             return
         }
 
+        modelManager.scanInstalledModels()
+
+        if selectedProfile == .fullAI && modelManager.installedRoleModelsCount >= 2 {
+            let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("ai.markov.agent.macos", isDirectory: true)
+            let presetURL = cacheDir.appendingPathComponent("markov-models.ini")
+            do {
+                let entries = try modelManager.writeModelsPresetINI(to: presetURL)
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: llamaBin)
+                proc.arguments = [
+                    "--models-preset", presetURL.path,
+                    "--models-max", "8",
+                    "--host", "127.0.0.1",
+                    "--port", "8080",
+                    "-fa", "on",
+                    "--cache-reuse", "256"
+                ]
+                attachAsyncOutputPipes(to: proc, source: .llama)
+                try proc.run()
+                self.llamaProcess = proc
+                self.llamaManagedActive = true
+                appendLog(
+                    source: .llama,
+                    level: .success,
+                    message: "Режим «Только AI»: запущен мультимодельный роутер Apple Metal (PID \(proc.processIdentifier), GGUF-моделей: \(entries.count) + 3 перцептивные MPS-модели = 11 моделей / 13 ролей)"
+                )
+                return
+            } catch {
+                appendLog(
+                    source: .llama,
+                    level: .warning,
+                    message: "Не удалось создать роутер-пресет markov-models.ini (\(error.localizedDescription)); переключение на одиночную модель."
+                )
+            }
+        }
+
         guard let modelPair = modelManager.resolveModelForProfile(selectedProfile) else {
             appendLog(
                 source: .llama,
@@ -847,6 +888,10 @@ public final class EngineSupervisor {
             "--port", "8080",
             "-c", "32768",
             "-ngl", "99",
+            "-fa", "on",
+            "--cache-reuse", "256",
+            "-ctk", "q8_0",
+            "-ctv", "q8_0",
             "--alias", "chat",
             "--jinja"
         ]
@@ -872,6 +917,54 @@ public final class EngineSupervisor {
                 source: .llama,
                 level: .error,
                 message: "Не удалось запустить сервер моделей: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    private func ensurePerceptionServerIfNeeded() async {
+        let alreadyListening = await Task.detached {
+            HardwareInspector.isTCPPortOpen(port: 8090)
+        }.value
+
+        if alreadyListening {
+            appendLog(
+                source: .llama,
+                level: .success,
+                message: "Обнаружен активный перцептивный сервер MPS (DeBERTa + SigLIP 2 + OmniParser) на 127.0.0.1:8090"
+            )
+            return
+        }
+
+        let fm = FileManager.default
+        let perceptionDirCandidates = [
+            "/Users/pavelafonin/Projects/AI/testing-agent-infra/perception",
+            ((resolvedExplorerPath ?? "") as NSString).deletingLastPathComponent + "/testing-agent-infra/perception"
+        ]
+        guard let perceptionDir = perceptionDirCandidates.first(where: {
+            fm.fileExists(atPath: "\($0)/service.py") && fm.isExecutableFile(atPath: "\($0)/.venv/bin/uvicorn")
+        }) else {
+            return
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "\(perceptionDir)/.venv/bin/uvicorn")
+        proc.currentDirectoryURL = URL(fileURLWithPath: perceptionDir, isDirectory: true)
+        proc.arguments = ["service:app", "--host", "127.0.0.1", "--port", "8090"]
+        attachAsyncOutputPipes(to: proc, source: .llama)
+
+        do {
+            try proc.run()
+            self.perceptionProcess = proc
+            appendLog(
+                source: .llama,
+                level: .success,
+                message: "Запущен сервер перцептивных моделей Apple MPS (PID \(proc.processIdentifier): DeBERTa v3, SigLIP 2, OmniParser v2)"
+            )
+        } catch {
+            appendLog(
+                source: .llama,
+                level: .warning,
+                message: "Не удалось запустить перцептивный сервер 127.0.0.1:8090: \(error.localizedDescription)"
             )
         }
     }
@@ -979,6 +1072,9 @@ public final class EngineSupervisor {
         env["TA_LOCAL_DEMO_ONLY"] = localDemoOnly ? "1" : "0"
         env["MARKOV_RUNNER_NAME"] = runnerName
         env["LLM_BASE_URL"] = "http://127.0.0.1:8080"
+        env["TA_LLM_BASE_URL"] = "http://127.0.0.1:8080"
+        env["TA_PERCEPTION_BASE_URL"] = "http://127.0.0.1:8090"
+        env["TA_PROFILE_MODE"] = selectedProfile.rawValue
         if !tokenClean.isEmpty {
             env["TA_WORKER_TOKEN"] = tokenClean
             env["WORKER_TOKEN"] = tokenClean
@@ -1309,6 +1405,7 @@ public final class EngineSupervisor {
 
         terminateProcess(&agentProcess, name: "Agent Worker")
         terminateProcess(&llamaProcess, name: "llama-server")
+        terminateProcess(&perceptionProcess, name: "Perception MPS")
         terminateProcess(&simMirrorProcess, name: "SimMirror")
         llamaManagedActive = false
         simMirrorManagedActive = false
@@ -1321,6 +1418,7 @@ public final class EngineSupervisor {
         hardwareRefreshTask?.cancel()
         terminateProcess(&agentProcess, name: "Agent Worker")
         terminateProcess(&llamaProcess, name: "llama-server")
+        terminateProcess(&perceptionProcess, name: "Perception MPS")
         terminateProcess(&simMirrorProcess, name: "SimMirror")
     }
 

@@ -361,6 +361,7 @@ public final class ModelPackManager {
         if let custom = customModelsDirectory, !custom.isEmpty {
             dirs.append(custom)
         }
+        dirs.append("\(home)/Library/Application Support/MarkovAgent/models")
         dirs.append("\(home)/Library/Application Support/Markov/models")
         dirs.append("/var/lib/llm-models")
         dirs.append("\(home)/Models")
@@ -399,6 +400,197 @@ public final class ModelPackManager {
     public func isPackFullyCompleteWithVision(_ profile: AgentProfile) -> Bool {
         let required = specs(for: profile)
         return required.allSatisfy { installedFilesBySpecID[$0.id] != nil }
+    }
+
+    public struct RouterPresetEntry: Sendable {
+        public let presetID: String
+        public let modelPath: String
+        public let mmprojPath: String?
+        public let ctxSize: Int
+        public let embeddings: Bool
+        public let isAliasSlot: Bool
+    }
+
+    /// Number of distinct primary Western GGUF role models installed on disk.
+    public var installedRoleModelsCount: Int {
+        let primaryIDs = [
+            Self.gemmaWeights.id,
+            Self.gemma2BWeights.id,
+            Self.ministral8BWeights.id,
+            Self.ministral3BWeights.id,
+            Self.shieldstralWeights.id,
+            Self.graniteWeights.id,
+            Self.nomicEmbedWeights.id
+        ]
+        return primaryIDs.filter { installedFilesBySpecID[$0] != nil }.count
+    }
+
+    private func locatePreferredFile(candidates: [String]) -> String? {
+        let fm = FileManager.default
+        for dir in searchDirectories {
+            for candidate in candidates {
+                let fullPath = (dir as NSString).appendingPathComponent(candidate)
+                let resolved = URL(fileURLWithPath: fullPath).resolvingSymlinksInPath().path
+                if fm.fileExists(atPath: resolved),
+                   let attrs = try? fm.attributesOfItem(atPath: resolved),
+                   let size = attrs[.size] as? Int64,
+                   size > 10_000_000 {
+                    return resolved
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Build the ordered Western GGUF router preset entries available on disk.
+    public func resolvedRouterEntries() -> [RouterPresetEntry] {
+        var entries: [RouterPresetEntry] = []
+
+        if let gemma4 = installedFilesBySpecID[Self.gemmaWeights.id] {
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "gemma-4-e4b",
+                    modelPath: gemma4,
+                    mmprojPath: installedFilesBySpecID[Self.gemmaMMProj.id],
+                    ctxSize: 32768,
+                    embeddings: false,
+                    isAliasSlot: false
+                )
+            )
+            let criticPath = locatePreferredFile(
+                candidates: ["gemma-4-E4B_q4_0-it.gguf", "gemma-4-E4B-it-Q4_K_M.gguf"]
+            ) ?? gemma4
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "gemma-4-e4b-critic",
+                    modelPath: criticPath,
+                    mmprojPath: nil,
+                    ctxSize: 16384,
+                    embeddings: false,
+                    isAliasSlot: true
+                )
+            )
+        }
+
+        if let gemma2b = installedFilesBySpecID[Self.gemma2BWeights.id] {
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "gemma-4-e2b",
+                    modelPath: gemma2b,
+                    mmprojPath: installedFilesBySpecID[Self.gemma2BMMProj.id],
+                    ctxSize: 16384,
+                    embeddings: false,
+                    isAliasSlot: false
+                )
+            )
+        }
+
+        if let ministral8b = installedFilesBySpecID[Self.ministral8BWeights.id] {
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "ministral-3-8b-2512",
+                    modelPath: ministral8b,
+                    mmprojPath: installedFilesBySpecID[Self.ministral8BMMProj.id],
+                    ctxSize: 16384,
+                    embeddings: false,
+                    isAliasSlot: false
+                )
+            )
+        }
+
+        if let ministral3b = installedFilesBySpecID[Self.ministral3BWeights.id] {
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "ministral-3-3b-2512",
+                    modelPath: ministral3b,
+                    mmprojPath: installedFilesBySpecID[Self.ministral3BMMProj.id],
+                    ctxSize: 16384,
+                    embeddings: false,
+                    isAliasSlot: false
+                )
+            )
+        }
+
+        if let shieldstral = installedFilesBySpecID[Self.shieldstralWeights.id] {
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "shieldstral-1.0-3b",
+                    modelPath: shieldstral,
+                    mmprojPath: nil,
+                    ctxSize: 8192,
+                    embeddings: false,
+                    isAliasSlot: false
+                )
+            )
+        }
+
+        if let granite = installedFilesBySpecID[Self.graniteWeights.id] {
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "granite-4.1-3b",
+                    modelPath: granite,
+                    mmprojPath: nil,
+                    ctxSize: 16384,
+                    embeddings: false,
+                    isAliasSlot: false
+                )
+            )
+        }
+
+        if let nomic = installedFilesBySpecID[Self.nomicEmbedWeights.id] {
+            entries.append(
+                RouterPresetEntry(
+                    presetID: "nomic-embed-text-v2-moe",
+                    modelPath: nomic,
+                    mmprojPath: nil,
+                    ctxSize: 8192,
+                    embeddings: true,
+                    isAliasSlot: false
+                )
+            )
+        }
+
+        return entries
+    }
+
+    /// Write a `llama-server --models-preset` INI file for all discovered Western GGUF models.
+    @discardableResult
+    public func writeModelsPresetINI(to destinationURL: URL) throws -> [RouterPresetEntry] {
+        scanInstalledModels()
+        let entries = resolvedRouterEntries()
+        try FileManager.default.createDirectory(
+            at: destinationURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+
+        var lines: [String] = [
+            "version = 1",
+            "",
+            "[*]",
+            "flash-attn = on",
+            "cache-reuse = 256",
+            "cache-type-k = q8_0",
+            "cache-type-v = q8_0",
+            "jinja = true",
+            ""
+        ]
+
+        for entry in entries {
+            lines.append("[\(entry.presetID)]")
+            lines.append("model = \(entry.modelPath)")
+            if let mmproj = entry.mmprojPath {
+                lines.append("mmproj = \(mmproj)")
+            }
+            lines.append("ctx-size = \(entry.ctxSize)")
+            if entry.embeddings {
+                lines.append("embeddings = true")
+            }
+            lines.append("")
+        }
+
+        let iniContent = lines.joined(separator: "\n")
+        try iniContent.write(to: destinationURL, atomically: true, encoding: .utf8)
+        return entries
     }
 
     public func resolveModelForProfile(_ profile: AgentProfile) -> ResolvedModelPair? {
