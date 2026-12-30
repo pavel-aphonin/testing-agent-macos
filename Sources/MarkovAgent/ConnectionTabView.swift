@@ -57,16 +57,20 @@ public struct ConnectionTabView: View {
         self.onRequestUnpairMac = onRequestUnpairMac
     }
 
+    @AppStorage("markov.offerLinkedModels") private var offerLinkedModels = false
+
     private var lang: AppLanguage { supervisor.language }
 
     private var personalModelSettings: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text(L10n.tr(lang, ru: "Свой ключ OpenAI", en: "Your OpenAI key")).font(.headline)
+                Text(L10n.tr(lang, ru: "Личные ключи", en: "Personal keys")).font(.headline)
+                Toggle(L10n.tr(lang, ru: "Предлагать модель из профиля", en: "Offer the model selected in my profile"), isOn: $offerLinkedModels)
                 Text(L10n.tr(lang,
-                    ru: "Ключ хранится в Связке ключей этого Mac. После перезапуска агент спросит разрешение перед каждым локальным демо. Запросы оплачиваются с вашего счёта OpenAI.",
-                    en: "The key stays in this Mac’s Keychain. After restart, the agent asks before each local demo. OpenAI bills your account."))
+                    ru: "В профиле подключите ключ с этого Mac и выберите модель для планировщика. После перезапуска агент запросит согласие перед каждым демо. Запросы оплачиваются с вашего счёта у провайдера.",
+                    en: "Link a key from this Mac and choose a planner in your profile. After restart, the agent asks before each demo. Your provider bills your account."))
                     .font(.caption).foregroundStyle(.secondary)
+                Text(L10n.tr(lang, ru: "Ключ OpenAI для импорта в профиль", en: "OpenAI key for profile import")).font(.subheadline)
                 if hasPersonalKey {
                     Label(L10n.tr(lang, ru: "Ключ сохранён", en: "Key saved"), systemImage: "key.fill")
                     Button(L10n.tr(lang, ru: "Удалить ключ", en: "Remove key"), role: .destructive) {

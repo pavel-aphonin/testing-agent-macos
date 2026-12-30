@@ -110,7 +110,7 @@ public struct LastRunSummary: Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.17.0"
+    public static let appVersion = "0.17.1"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
@@ -701,12 +701,12 @@ public final class EngineSupervisor {
                 explorerCandidates.append(customPyPath)
             }
         }
-        explorerCandidates.append("/Users/pavelafonin/Projects/AI/testing-agent-explorer-integration")
-        explorerCandidates.append("/Users/pavelafonin/Projects/AI/testing-agent-explorer")
         if let resPath = Bundle.main.resourcePath {
             explorerCandidates.append("\(resPath)/explorer")
         }
 
+        explorerCandidates.append("/Users/pavelafonin/Projects/AI/testing-agent-explorer-integration")
+        explorerCandidates.append("/Users/pavelafonin/Projects/AI/testing-agent-explorer")
         let resolvedExplorer = explorerCandidates.first { dir in
             fm.fileExists(atPath: "\(dir)/explorer/__init__.py")
         }
@@ -1064,10 +1064,15 @@ public final class EngineSupervisor {
         env["PYTHONPATH"] = existingPyPath.isEmpty ? explorerDir : "\(explorerDir):\(existingPyPath)"
         env["TA_BUS_MODE"] = "memory"
         env["PYTHONUNBUFFERED"] = "1"
+        // Writing __pycache__ below Contents/Resources invalidates the app signature.
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["BACKEND_URL"] = normalizedServerURL
         env["MARKOV_BACKEND_URL"] = normalizedServerURL
         env["MARKOV_PROFILE"] = selectedProfile.rawValue
-        env["MARKOV_OFFER_BYOK"] = UserDefaults.standard.bool(forKey: "markov.offerBYOK") ? "1" : "0"
+        if let bin = Bundle.main.executableURL?.deletingLastPathComponent() {
+            env["MARKOV_KEYCHAIN_HELPER"] = bin.appendingPathComponent("MarkovKeychain").path
+        }
+        env["MARKOV_OFFER_BYOK"] = UserDefaults.standard.bool(forKey: "markov.offerLinkedModels") ? "1" : "0"
         env["MARKOV_BYOK_EN"] = language == .en ? "1" : "0"
         env["TA_LOCAL_DEMO_ONLY"] = localDemoOnly ? "1" : "0"
         env["MARKOV_RUNNER_NAME"] = runnerName
