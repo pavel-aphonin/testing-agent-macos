@@ -110,7 +110,7 @@ public struct LastRunSummary: Sendable {
 @MainActor
 @Observable
 public final class EngineSupervisor {
-    public static let appVersion = "0.17.1"
+    public static let appVersion = "0.17.2"
 
     private static let serverURLKey = "markov.serverURL"
     private static let presetKey = "markov.serverPreset"
